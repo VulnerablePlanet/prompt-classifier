@@ -63,3 +63,8 @@ buscar prompts, con migraciones SQLite + FTS5 y contrato IPC tipado de punta a p
 ## Notas de diseño (no reabrir)
 
 Decisiones D-01…D-30 en `docs/decisions/` (por documentar en ADRs) y en las fases 1–4.
+
+## Evidencia
+
+- Work-unit commit: `3825dd8` (`feat: setup inicial ejecutable de PromptVault (FASE 5)`),
+  116 archivos, 11 319 inserciones, rama `main`.
