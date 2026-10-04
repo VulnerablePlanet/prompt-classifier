@@ -1,0 +1,29 @@
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
+  color-scheme: light dark;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  margin: 0;
+  padding: 1.25rem;
+  background: Canvas;
+  color: CanvasText;
+}
+
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+mark {
+  background: rgb(255 213 79 / 0.45);
+  border-radius: 0.2rem;
+  padding: 0 0.1rem;
+}

@@ -1,0 +1,57 @@
+{
+  "name": "promptvault",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Clasificador de prompts de IA local-first (Tauri 2 + Svelte 5 + Rust)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "check": "svelte-check --tsconfig ./tsconfig.json",
+    "format": "prettier --write . && cd src-tauri && cargo fmt",
+    "lint": "pnpm run lint:fe && pnpm run lint:rs",
+    "lint:fe": "eslint . && prettier --check .",
+    "lint:rs": "cd src-tauri && cargo clippy --all-targets -- -D warnings",
+    "test": "pnpm run test:rs && pnpm run test:fe",
+    "test:fe": "vitest run",
+    "test:rs": "cd src-tauri && cargo test",
+    "gen:bindings": "cd src-tauri && cargo build --release && PROMPTVAULT_EXPORT_BINDINGS=1 cargo run --release --quiet",
+    "test:bindings": "pnpm run gen:bindings && git diff --exit-code src/lib/api/bindings.ts || (echo 'bindings.ts desactualizado: ejecuta pnpm run gen:bindings' && exit 1)"
+  },
+  "lint-staged": {
+    "*.{ts,svelte,js,json}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.rs": [
+      "rustfmt --check"
+    ]
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.0.0",
+    "@tauri-apps/plugin-sql": "^2.0.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "@tauri-apps/cli": "^2.0.0",
+    "@tsconfig/svelte": "^5.0.0",
+    "@types/node": "^26.6.4",
+    "eslint": "^9.0.0",
+    "eslint-config-prettier": "^10.0.0",
+    "eslint-plugin-svelte": "^3.0.0",
+    "globals": "^15.0.0",
+    "husky": "^9.0.0",
+    "lint-staged": "^15.0.0",
+    "prettier": "^3.0.0",
+    "prettier-plugin-svelte": "^3.0.0",
+    "svelte": "^5.0.0",
+    "svelte-check": "^4.0.0",
+    "svelte-eslint-parser": "^1.8.1",
+    "typescript": "^5.7.0",
+    "typescript-eslint": "^8.0.0",
+    "vite": "^7.0.0",
+    "vitest": "^3.0.0"
+  }
+}

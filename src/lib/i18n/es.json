@@ -1,0 +1,26 @@
+{
+  "prompt.body.empty": "El cuerpo del prompt no puede estar vacío.",
+  "prompt.body.too_large": "El cuerpo supera el límite de 32 KB.",
+  "prompt.title.too_long": "El título supera el límite de 200 caracteres.",
+  "category.not_found": "La categoría seleccionada no existe.",
+  "category.cycle": "Esa operación crearía un ciclo en el árbol de categorías.",
+  "storage.error": "No se pudo acceder a la base de datos local.",
+  "storage.io": "Error de lectura/escritura en disco.",
+  "app.tauri": "Error interno de la aplicación.",
+  "unexpected": "Ocurrió un error inesperado.",
+  "migration.checksum_mismatch": "Las migraciones locales fueron alteradas.",
+  "migration.invariant": "El esquema de la base no quedó completo.",
+  "migration.fts5": "Esta build no soporta búsqueda de texto completo.",
+
+  "ui.title": "PromptVault",
+  "ui.subtitle": "Clasificador de prompts local-first",
+  "ui.body_label": "Prompt",
+  "ui.tags_label": "Etiquetas (separadas por comas)",
+  "ui.save": "Guardar prompt",
+  "ui.saving": "Guardando…",
+  "ui.search_placeholder": "Buscar por título, cuerpo o etiqueta…",
+  "ui.saved": "Prompt guardado",
+  "ui.no_results": "No se encontraron prompts.",
+  "ui.results_one": "1 resultado",
+  "ui.results_many": "{count} resultados"
+}

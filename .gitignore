@@ -1,0 +1,32 @@
+# Dependencias
+node_modules/
+.pnpm-store/
+
+# Rust / Tauri
+src-tauri/target/
+src-tauri/gen/
+target/
+
+# Builds
+dist/
+build/
+
+# Entornos y secretos
+.env
+.env.*
+!.env.example
+
+# IDE / SO
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+*.log
+
+# Tooling de agentes (registro de skills; no es código del producto)
+.atl/
+
+# Cobertura
+coverage/
+*.profraw

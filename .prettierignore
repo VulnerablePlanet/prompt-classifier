@@ -1,0 +1,7 @@
+# Código generado por tauri-specta (D-18): no se formatea ni edita a mano.
+src/lib/api/bindings.ts
+
+# Lockfile y artefactos de build.
+pnpm-lock.yaml
+build/
+dist/

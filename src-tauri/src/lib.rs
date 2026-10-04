@@ -1,0 +1,89 @@
+//! `PromptVault` — núcleo Rust.
+//!
+//! Capas (FASE 3): `commands` → `services` → `repositories` → SQLite.
+//! El dominio es puro (sin I/O); la transacción vive en los servicios.
+//!
+//! Reglas de oro del crate:
+//! - cero `unsafe`,
+//! - cero `unwrap()`/`expect()`/`panic!()` en productivo (clippy deny),
+//! - el contrato IPC se genera con tauri-specta (sin drift).
+
+#![forbid(unsafe_code)]
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::todo,
+    clippy::unimplemented,
+    clippy::unreachable,
+    clippy::dbg_macro,
+    clippy::print_stdout,
+    clippy::print_stderr,
+    clippy::indexing_slicing,
+    clippy::string_slice,
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::must_use_candidate
+)]
+#![warn(clippy::missing_errors_doc, clippy::doc_markdown)]
+
+pub mod commands;
+pub mod domain;
+pub mod dto;
+pub mod errors;
+pub mod infrastructure;
+pub mod repositories;
+pub mod services;
+pub mod state;
+
+use tauri::Manager;
+
+pub use state::AppState;
+
+/// Construye el contrato IPC tipado (D-18).
+/// Único lugar del código que enumera los comandos expuestos al frontend.
+#[must_use]
+pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        commands::prompt::prompt_create,
+        commands::prompt::prompt_search,
+    ])
+}
+
+/// Punto de entrada de escritorio y móvil.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tracing_subscriber::fmt()
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
+    let specta_builder = build_specta();
+
+    // En desarrollo (o si lo pide la var de entorno) regenera los bindings TS
+    // para que el frontend no desincronice (D-18).
+    // Se ejecuta antes de levantar la ventana y es seguro aunque la UI no abra.
+    if cfg!(debug_assertions) || std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api/bindings.ts");
+        match specta_builder.export(specta_typescript::Typescript::default(), path) {
+            Ok(()) => tracing::info!(path, "bindings TypeScript exportados"),
+            Err(error) => {
+                tracing::error!(%error, "no se pudieron exportar los bindings TypeScript")
+            }
+        }
+    }
+
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_sql::Builder::default().build())
+        .invoke_handler(specta_builder.invoke_handler())
+        .setup(|app| {
+            let state = AppState::build(app.handle())?;
+            app.manage(state);
+            Ok(())
+        })
+        .run(tauri::generate_context!());
+
+    if let Err(error) = app {
+        tracing::error!(%error, "error fatal al ejecutar PromptVault");
+    }
+}

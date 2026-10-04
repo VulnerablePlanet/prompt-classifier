@@ -1,0 +1,174 @@
+//! Errores tipados de la frontera IPC (D-19).
+//!
+//! El frontend recibe un objeto plano con `kind` + `code`. El `code` es
+//! ESTABLE y se trata como API pública: es la clave de i18n y de reintentos.
+
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::domain::errors::{CategoryDomainError, PromptDomainError};
+use crate::repositories::StorageError;
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum ErrorKind {
+    Validation,
+    NotFound,
+    Conflict,
+    Storage,
+    Fatal,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AppError {
+    pub kind: ErrorKind,
+    /// Clave estable, ej. "prompt.body.empty". Nunca se reutiliza con otro significado.
+    pub code: String,
+    /// Mensaje legible, fallback cuando el frontend no tiene la clave en i18n.
+    pub message: String,
+    /// Campo implicado cuando aplica, ej. "body".
+    pub field: Option<String>,
+}
+
+impl AppError {
+    #[must_use]
+    pub fn validation(
+        code: &'static str,
+        message: impl Into<String>,
+        field: Option<String>,
+    ) -> Self {
+        Self {
+            kind: ErrorKind::Validation,
+            code: code.to_string(),
+            message: message.into(),
+            field,
+        }
+    }
+
+    #[must_use]
+    pub fn not_found(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::NotFound,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+
+    #[must_use]
+    pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Conflict,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+
+    #[must_use]
+    pub fn storage(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Storage,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+
+    #[must_use]
+    pub fn fatal(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Fatal,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+}
+
+impl std::error::Error for AppError {}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "[{}] {}: {}",
+            self.kind.to_code(),
+            self.code,
+            self.message
+        )
+    }
+}
+
+impl ErrorKind {
+    fn to_code(self) -> &'static str {
+        match self {
+            Self::Validation => "validation",
+            Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
+            Self::Storage => "storage",
+            Self::Fatal => "fatal",
+        }
+    }
+}
+
+// ── Mapeo de errores de dominio → IPC (tabla de sustitución) ───────────────
+impl From<PromptDomainError> for AppError {
+    fn from(error: PromptDomainError) -> Self {
+        match error {
+            PromptDomainError::EmptyBody => Self::validation(
+                "prompt.body.empty",
+                error.to_string(),
+                Some("body".to_string()),
+            ),
+            PromptDomainError::BodyTooLarge { .. } => Self::validation(
+                "prompt.body.too_large",
+                error.to_string(),
+                Some("body".to_string()),
+            ),
+            PromptDomainError::TitleTooLong { .. } => Self::validation(
+                "prompt.title.too_long",
+                error.to_string(),
+                Some("title".to_string()),
+            ),
+        }
+    }
+}
+
+impl From<CategoryDomainError> for AppError {
+    fn from(error: CategoryDomainError) -> Self {
+        match error {
+            CategoryDomainError::NotFound { .. } => {
+                Self::not_found("category.not_found", error.to_string())
+            }
+            CategoryDomainError::Cycle => Self::conflict("category.cycle", error.to_string()),
+        }
+    }
+}
+
+impl From<StorageError> for AppError {
+    fn from(error: StorageError) -> Self {
+        // Los detalles de infra nunca se filtran crudos: se sanitizan.
+        Self::storage("storage.error", error.to_string())
+    }
+}
+
+// La frontera de transacciones (pool.begin/commit) también puede fallar con
+// errores crudos de sqlx; se normalizan por el mismo camino que StorageError.
+impl From<sqlx::Error> for AppError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::storage("storage.error", error.to_string())
+    }
+}
+impl From<tauri::Error> for AppError {
+    fn from(error: tauri::Error) -> Self {
+        Self::fatal("app.tauri", error.to_string())
+    }
+}
+
+impl From<std::io::Error> for AppError {
+    fn from(error: std::io::Error) -> Self {
+        Self::storage("storage.io", error.to_string())
+    }
+}

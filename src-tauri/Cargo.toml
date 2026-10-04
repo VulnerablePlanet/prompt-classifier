@@ -1,0 +1,63 @@
+[package]
+name = "promptvault"
+version = "0.1.0"
+description = "Clasificador de prompts de IA local-first"
+authors = ["PromptVault"]
+edition = "2021"
+rust-version = "1.80"
+
+[lib]
+name = "promptvault_lib"
+# `rlib` para tests y bins; `staticlib`/`cdylib` para el bundle móvil.
+# En MSVC las tres crate-type juntas colisionan los nombres de salida en
+# target/deps y dejan los exe de integración inconsistentes (STATUS_ENTRYPOINT_NOT_FOUND).
+# El bundle móvil se compila explícitamente con --crate-type cuando hace falta.
+crate-type = ["rlib", "staticlib", "cdylib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+hex = "0.4"
+sha2 = "0.10"
+
+[dependencies]
+tauri = { version = "2", features = ["specta"] }
+tauri-plugin-sql = { version = "2", features = ["sqlite"] }
+
+# Contrato IPC tipado punta a punta (D-18)
+tauri-specta = { version = "2.0.0-rc.25", features = ["typescript"] }
+specta = { version = "2.0.0-rc.25", features = ["derive", "function"] }
+specta-typescript = "0.0.12"
+
+# Errores tipados (D-19) y serialización
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Persistencia: SQLite vía tauri-plugin-sql (sqlx 0.8 es la línea que usa el plugin)
+sqlx = { version = "0.8", default-features = false, features = [
+  "runtime-tokio",
+  "sqlite",
+  "macros",
+  "derive",
+] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+async-trait = "0.1"
+
+# Tiempo (D-08: ISO-8601 UTC) e identificadores globales (D-07)
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+uuid = { version = "1", features = ["v7"] }
+
+# Observabilidad
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[features]
+default = []
+# Producción: el frontend se sirve desde el bundle, no desde el dev server.
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"

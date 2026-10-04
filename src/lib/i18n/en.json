@@ -1,0 +1,26 @@
+{
+  "prompt.body.empty": "The prompt body cannot be empty.",
+  "prompt.body.too_large": "The body exceeds the 32 KB limit.",
+  "prompt.title.too_long": "The title exceeds the 200 character limit.",
+  "category.not_found": "The selected category does not exist.",
+  "category.cycle": "That operation would create a cycle in the category tree.",
+  "storage.error": "Could not access the local database.",
+  "storage.io": "Disk read/write error.",
+  "app.tauri": "Internal application error.",
+  "unexpected": "An unexpected error occurred.",
+  "migration.checksum_mismatch": "Local migrations were tampered with.",
+  "migration.invariant": "The database schema is incomplete.",
+  "migration.fts5": "This build does not support full-text search.",
+
+  "ui.title": "PromptVault",
+  "ui.subtitle": "Local-first prompt classifier",
+  "ui.body_label": "Prompt",
+  "ui.tags_label": "Tags (comma separated)",
+  "ui.save": "Save prompt",
+  "ui.saving": "Saving…",
+  "ui.search_placeholder": "Search by title, body or tag…",
+  "ui.saved": "Prompt saved",
+  "ui.no_results": "No prompts found.",
+  "ui.results_one": "1 result",
+  "ui.results_many": "{count} results"
+}
