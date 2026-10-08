@@ -21,10 +21,11 @@ impl PromptWriterRepo for SqlitePromptWriterRepo {
             "INSERT INTO prompt
                 (uuid, category_id, current_version_number, title, body_preview,
                  status, is_favorite, use_count, created_at, updated_at)
-             VALUES (?1, NULL, 1, ?2, ?3, 'active', 0, 0, ?4, ?4)
+             VALUES (?1, ?2, 1, ?3, ?4, 'active', 0, 0, ?5, ?5)
              RETURNING id",
         )
         .bind(&record.uuid)
+        .bind(record.category_id)
         .bind(&record.title)
         .bind(&record.preview)
         .bind(&record.created_at)

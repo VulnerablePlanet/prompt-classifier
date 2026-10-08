@@ -24,18 +24,18 @@ buscar prompts, con migraciones SQLite + FTS5 y contrato IPC tipado de punta a p
 
 ## Verificación final (Windows, 2026-10-04)
 
-| Check | Resultado |
-| --- | --- |
-| `cargo build --release` | OK, sin warnings |
-| `cargo clippy --all-targets --release -- -D warnings` | OK |
-| `cargo fmt --check` | OK |
-| `cargo test --release` | 5 pasados (4 sanitización FTS5 + 1 FTS5 disponible) |
-| `pnpm check` (svelte-check) | 0 errores, 0 warnings |
-| `eslint .` | OK |
-| `prettier --check .` | OK |
-| `vite build` | OK (120 módulos, 16.66 KB gzip) |
-| App arrancando | OK: abre DB y verifica esquema `UpToDate` |
-| `bindings.ts` generado | OK, 112 líneas, commiteado |
+| Check                                                 | Resultado                                           |
+| ----------------------------------------------------- | --------------------------------------------------- |
+| `cargo build --release`                               | OK, sin warnings                                    |
+| `cargo clippy --all-targets --release -- -D warnings` | OK                                                  |
+| `cargo fmt --check`                                   | OK                                                  |
+| `cargo test --release`                                | 5 pasados (4 sanitización FTS5 + 1 FTS5 disponible) |
+| `pnpm check` (svelte-check)                           | 0 errores, 0 warnings                               |
+| `eslint .`                                            | OK                                                  |
+| `prettier --check .`                                  | OK                                                  |
+| `vite build`                                          | OK (120 módulos, 16.66 KB gzip)                     |
+| App arrancando                                        | OK: abre DB y verifica esquema `UpToDate`           |
+| `bindings.ts` generado                                | OK, 112 líneas, commiteado                          |
 
 ## Hallazgos clave (lecciones del setup)
 

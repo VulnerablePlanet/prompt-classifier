@@ -11,7 +11,6 @@
   "migration.checksum_mismatch": "Local migrations were tampered with.",
   "migration.invariant": "The database schema is incomplete.",
   "migration.fts5": "This build does not support full-text search.",
-
   "ui.title": "PromptVault",
   "ui.subtitle": "Local-first prompt classifier",
   "ui.body_label": "Prompt",
@@ -22,5 +21,18 @@
   "ui.saved": "Prompt saved",
   "ui.no_results": "No prompts found.",
   "ui.results_one": "1 result",
-  "ui.results_many": "{count} results"
+  "ui.results_many": "{count} results",
+  "category.name.empty": "The category name cannot be empty.",
+  "category.name.too_long": "The category name exceeds the limit.",
+  "category.duplicate": "A category with that name already exists at this level.",
+  "category.parent.not_found": "The selected parent category does not exist.",
+  "category.id.invalid": "The category identifier is not valid.",
+  "tag.name.empty": "The tag name cannot be empty.",
+  "tag.name.too_long": "The tag name exceeds the limit.",
+  "tag.too_many": "A prompt cannot have more than 32 tags.",
+  "prompt.id.invalid": "The provided identifier is not a valid number.",
+  "ui.category_label": "Category",
+  "ui.category_none": "No category",
+  "ui.suggestions_label": "Suggestions",
+  "ui.tags_hint": "Separate tags with commas."
 }

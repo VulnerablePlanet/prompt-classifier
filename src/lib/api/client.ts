@@ -4,7 +4,13 @@
  * Regla ESLint `no-restricted-imports`: importar `@tauri-apps/api/core` fuera de
  * este archivo es error de lint. Todo pasa por acá.
  */
-import { commands, type AppError, type CreatePromptInput, type SearchQuery } from './bindings';
+import {
+  commands,
+  type AppError,
+  type CreateCategoryInput,
+  type CreatePromptInput,
+  type SearchQuery,
+} from './bindings';
 import type { Result } from './result';
 
 /** Normaliza cualquier error inesperado a la forma de AppError. */
@@ -32,5 +38,18 @@ export const api = {
 
     /** CU-03: búsqueda FTS5 con ranking y resaltado. */
     search: (query: SearchQuery) => unwrap(commands.promptSearch(query)),
+  },
+
+  category: {
+    /** RF-03: crea una categoría dentro de un árbol (RN-10). */
+    create: (input: CreateCategoryInput) => unwrap(commands.categoryCreate(input)),
+
+    /** RF-03: lista el árbol completo ordenado por camino. */
+    list: () => unwrap(commands.categoryList()),
+  },
+
+  tag: {
+    /** RF-04: vocabulario ordenado por uso, para sugerencias. */
+    list: () => unwrap(commands.tagList()),
   },
 } as const;

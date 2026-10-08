@@ -48,6 +48,8 @@ pub struct CreatePromptInput {
     pub body: String,
     /// Nombres de etiquetas; la capa de servicios resuelve el vocabulario.
     pub tags: Vec<String>,
+    /// Id de la categoria asignada (RF-03). Opcional: un prompt puede no tenerla.
+    pub category_id: Option<IdString>,
     pub source: CaptureSource,
 }
 

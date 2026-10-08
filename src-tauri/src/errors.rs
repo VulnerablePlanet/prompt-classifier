@@ -6,10 +6,10 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
-use crate::domain::errors::{CategoryDomainError, PromptDomainError};
+use crate::domain::errors::{CategoryDomainError, PromptDomainError, TagDomainError};
 use crate::repositories::StorageError;
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "lowercase")]
 pub enum ErrorKind {
     Validation,
@@ -143,6 +143,36 @@ impl From<CategoryDomainError> for AppError {
                 Self::not_found("category.not_found", error.to_string())
             }
             CategoryDomainError::Cycle => Self::conflict("category.cycle", error.to_string()),
+            CategoryDomainError::EmptyName => Self::validation(
+                "category.name.empty",
+                error.to_string(),
+                Some("name".to_string()),
+            ),
+            CategoryDomainError::NameTooLong { .. } => Self::validation(
+                "category.name.too_long",
+                error.to_string(),
+                Some("name".to_string()),
+            ),
+        }
+    }
+}
+
+impl From<TagDomainError> for AppError {
+    fn from(error: TagDomainError) -> Self {
+        match error {
+            TagDomainError::EmptyName => Self::validation(
+                "tag.name.empty",
+                error.to_string(),
+                Some("name".to_string()),
+            ),
+            TagDomainError::NameTooLong { .. } => Self::validation(
+                "tag.name.too_long",
+                error.to_string(),
+                Some("name".to_string()),
+            ),
+            TagDomainError::TooManyTags { .. } => {
+                Self::validation("tag.too_many", error.to_string(), Some("tags".to_string()))
+            }
         }
     }
 }

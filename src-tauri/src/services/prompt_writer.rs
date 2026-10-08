@@ -9,9 +9,12 @@ use crate::domain::{errors, prompt::Prompt, prompt::PromptStatus};
 use crate::dto::CreatePromptInput;
 use crate::errors::AppError;
 use crate::infrastructure::{clock::Clock, db::Database};
-use crate::repositories::sqlite::{SqliteFtsIndex, SqlitePromptWriterRepo, SqliteVersionRepo};
+use crate::repositories::sqlite::{
+    SqliteCategoryRepo, SqliteFtsIndex, SqlitePromptWriterRepo, SqliteTagRepo, SqliteVersionRepo,
+};
 use crate::repositories::{
-    FtsIndex, FtsRecord, NewPromptRecord, NewVersionRecord, PromptWriterRepo, VersionRepo,
+    CategoryRepo, FtsIndex, FtsRecord, NewPromptRecord, NewVersionRecord, PromptWriterRepo,
+    TagRepo, VersionRepo,
 };
 
 /// Caracteres del cuerpo que se denormalizan en `body_preview` (D-11).
@@ -27,9 +30,16 @@ pub struct PromptWriter {
     prompts: Arc<dyn PromptWriterRepo>,
     versions: Arc<dyn VersionRepo>,
     fts: Arc<dyn FtsIndex>,
+    tags: Arc<dyn TagRepo>,
+    categories: Arc<dyn CategoryRepo>,
 }
 
 impl PromptWriter {
+    #[must_use]
+    pub fn db(&self) -> &Database {
+        &self.db
+    }
+
     #[must_use]
     pub fn new(db: Database, clock: Arc<dyn Clock>) -> Self {
         Self {
@@ -38,13 +48,17 @@ impl PromptWriter {
             prompts: Arc::new(SqlitePromptWriterRepo),
             versions: Arc::new(SqliteVersionRepo),
             fts: Arc::new(SqliteFtsIndex),
+            tags: Arc::new(SqliteTagRepo),
+            categories: Arc::new(SqliteCategoryRepo),
         }
     }
 
-    /// Crea un prompt con su versión 1, su denormalización y su indexación FTS.
+    /// Crea un prompt con su versión 1, su denormalización, sus tags y su
+    /// indexación FTS, todo en una sola transacción (D-14).
     ///
     /// # Errors
-    /// [`AppError`] de validación (RN-13) o de almacenamiento si la transacción falla.
+    /// [`AppError`] de validación (RN-13, RN-09) o de almacenamiento si la
+    /// transacción falla.
     pub async fn create(&self, input: CreatePromptInput) -> Result<Prompt, AppError> {
         // 1) Validación de dominio (RN-13), antes de tocar la base.
         let body = input.body.trim();
@@ -58,11 +72,24 @@ impl PromptWriter {
         };
         errors::validate_prompt_title(&title)?;
 
-        // 2) UNA transacción para todo (D-14). Si algo falla, no hay estado parcial.
+        // 2) Normalización del vocabulario (RN-09): nombres únicos, sin repetir.
+        let wanted_tags = normalize_tag_names(&input.tags)?;
+
+        // 3) UNA transacción para todo (D-14). Si algo falla, no hay estado parcial.
         let mut transaction = self.db.pool().begin().await?;
 
         let uuid = uuid::Uuid::now_v7().to_string();
         let now = self.clock.now_iso();
+
+        // La categoría se valida acá adentro para que el fallo aborte la tx.
+        let category_id = match input.category_id.as_ref() {
+            Some(raw) => {
+                let parsed = parse_optional_id(raw, "categoryId")?;
+                ensure_category_exists(&self.categories, &mut transaction, parsed).await?;
+                Some(parsed)
+            }
+            None => None,
+        };
 
         let prompt_id = self
             .prompts
@@ -72,6 +99,7 @@ impl PromptWriter {
                     uuid: uuid.clone(),
                     title: title.clone(),
                     preview: preview_of(body),
+                    category_id,
                     created_at: now.clone(),
                 },
             )
@@ -94,6 +122,32 @@ impl PromptWriter {
             )
             .await?;
 
+        // Resolución del vocabulario DENTRO de la tx (D-33).
+        let resolved_tags = self
+            .tags
+            .resolve_tags(&mut transaction, &wanted_tags, &now)
+            .await?;
+        let tag_ids: Vec<i64> = resolved_tags.iter().map(|tag| tag.id).collect();
+
+        assign_tags(&self.tags, &mut transaction, prompt_id, &tag_ids, &now).await?;
+
+        let tags_csv = resolved_tags
+            .iter()
+            .map(|tag| tag.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+
+        // El nombre de la categoría se indexa para que filtrar por categoría
+        // también encuentre prompts por su nombre textual.
+        let category_name = match category_id {
+            Some(id) => self
+                .categories
+                .find_by_id(&mut transaction, id)
+                .await?
+                .map(|row| row.name),
+            None => None,
+        };
+
         self.fts
             .index_new_prompt(
                 &mut transaction,
@@ -101,8 +155,8 @@ impl PromptWriter {
                     prompt_id,
                     title: &title,
                     body,
-                    tags: &tags_csv(&input.tags),
-                    category: "", // sin categoría todavía en el slice actual
+                    tags: &tags_csv,
+                    category: category_name.as_deref().unwrap_or_default(),
                 },
             )
             .await?;
@@ -140,9 +194,102 @@ fn token_estimate(body_size: i64) -> i64 {
     (body_size + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN
 }
 
-/// Las etiquetas se indexan como lista separada por comas.
-fn tags_csv(tags: &[String]) -> String {
-    tags.join(", ")
+/// RN-09: normaliza y deduplica los nombres de tags entrantes, descartando los
+/// vacíos. Devuelve la lista canónica a resolver.
+///
+/// # Errors
+/// [`AppError`] de validación si algún nombre supera el límite del dominio o si
+/// la cantidad final de tags excede [`MAX_TAGS_PER_PROMPT`].
+fn normalize_tag_names(raw: &[String]) -> Result<Vec<String>, AppError> {
+    use crate::domain::tag::validate_tag_name;
+
+    let mut normalized: Vec<String> = Vec::with_capacity(raw.len());
+    for name in raw {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        validate_tag_name(trimmed)?;
+        normalized.push(trimmed.to_string());
+    }
+    // RN-09: la deduplicación es completa (no solo adyacente) e insensible a
+    // mayúsculas, igual que `COLLATE NOCASE` de la columna `tag.name`. Así la
+    // lista canónica es la que de verdad se resuelve a ids.
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    normalized.retain(|name| seen.insert(name.to_ascii_lowercase()));
+
+    // RN-09: el tope se mide sobre la lista canónica (la que realmente se
+    // resuelve a ids y alimenta el `IN (...)` de `usage_count`), no sobre la
+    // entrada cruda, para que el rechazo ocurra antes de abrir la tx.
+    if normalized.len() > errors::MAX_TAGS_PER_PROMPT {
+        return Err(AppError::validation(
+            "tag.too_many",
+            format!(
+                "un prompt no puede tener más de {} tags",
+                errors::MAX_TAGS_PER_PROMPT
+            ),
+            Some("tags".to_string()),
+        ));
+    }
+
+    Ok(normalized)
+}
+
+/// Convierte un [`crate::dto::IdString`] a `i64`.
+///
+/// # Errors
+/// [`AppError`] de validación si el texto no es un entero válido.
+fn parse_optional_id(raw: &crate::dto::IdString, field: &'static str) -> Result<i64, AppError> {
+    raw.0.parse::<i64>().map_err(|_| {
+        AppError::validation(
+            "prompt.id.invalid",
+            format!("el id del campo {field} no es un número válido"),
+            Some(field.to_string()),
+        )
+    })
+}
+
+/// Verifica que la categoría asignada existe. Aborta la transacción si no.
+///
+/// # Errors
+/// [`AppError`] `not_found` si la categoría no existe.
+async fn ensure_category_exists(
+    categories: &Arc<dyn CategoryRepo>,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    category_id: i64,
+) -> Result<(), AppError> {
+    let found = categories.find_by_id(transaction, category_id).await?;
+    if found.is_none() {
+        return Err(AppError::not_found(
+            "category.not_found",
+            format!("la categoría {category_id} no existe"),
+        ));
+    }
+    Ok(())
+}
+
+/// Escribe las filas de `prompt_tag` y actualiza `usage_count` (D-34).
+async fn assign_tags(
+    tags: &Arc<dyn TagRepo>,
+    transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    prompt_id: i64,
+    tag_ids: &[i64],
+    now: &str,
+) -> Result<(), AppError> {
+    for tag_id in tag_ids {
+        sqlx::query(
+            "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (prompt_id, tag_id) DO NOTHING",
+        )
+        .bind(prompt_id)
+        .bind(tag_id)
+        .bind(now)
+        .execute(&mut **transaction)
+        .await?;
+    }
+    tags.bump_usage(transaction, tag_ids).await?;
+    Ok(())
 }
 
 fn change_kind_for(source: crate::dto::CaptureSource) -> &'static str {

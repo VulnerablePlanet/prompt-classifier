@@ -25,6 +25,8 @@ pub struct NewPromptRecord {
     pub title: String,
     /// Cuerpo acotado para listas (D-11).
     pub preview: String,
+    /// Categoria asignada (RF-03). None = sin categoria.
+    pub category_id: Option<i64>,
     pub created_at: String,
 }
 
@@ -117,4 +119,153 @@ pub struct SearchHit {
     pub is_favorite: bool,
     pub use_count: i64,
     pub updated_at: String,
+}
+
+// ── VOCABULARIO DE TAGS (RF-04, RN-02, RN-09) ─────────────────────────────
+
+/// Registro para crear una fila `tag`.
+pub struct NewTagRecord {
+    pub uuid: String,
+    pub name: String,
+    pub slug: String,
+    pub created_at: String,
+}
+
+/// Resultado de resolver un nombre de tag a su fila.
+#[derive(Debug, Clone)]
+pub struct ResolvedTag {
+    pub id: i64,
+    /// Nombre canónico leído de la fila: puede diferir en capitalización del
+    /// de entrada porque `tag.name` es `COLLATE NOCASE` (RN-09).
+    pub name: String,
+    pub slug: String,
+    /// `true` si la fila se acabó de crear en esta resolución.
+    pub created_now: bool,
+}
+
+/// Lectura de una fila `tag` para la UI.
+#[derive(Debug, Clone)]
+pub struct TagRecord {
+    pub id: i64,
+    pub uuid: String,
+    pub name: String,
+    pub slug: String,
+    pub color: Option<String>,
+    pub usage_count: i64,
+    pub status: String,
+}
+
+/// Escritura y lectura del vocabulario de tags (RF-04).
+#[async_trait]
+pub trait TagRepo: Send + Sync {
+    /// Resuelve una lista de nombres a ids, creando las filas que falten.
+    /// Todo dentro de la transacción del servicio (D-33).
+    ///
+    /// # Errors
+    /// [`StorageError`] si alguna consulta o inserción falla.
+    async fn resolve_tags(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        names: &[String],
+        now: &str,
+    ) -> Result<Vec<ResolvedTag>, StorageError>;
+
+    /// Incrementa `usage_count` de los tags dados (D-34).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn bump_usage(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        tag_ids: &[i64],
+    ) -> Result<(), StorageError>;
+
+    /// Lista las tags activas, las más usadas primero (D-34).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_tags(&self, pool: &SqlitePool) -> Result<Vec<TagRecord>, StorageError>;
+}
+
+// ── ÁRBOL DE CATEGORÍAS (RF-03, RN-10, RN-15) ─────────────────────────────
+
+/// Registro para crear una fila `category`.
+pub struct NewCategoryRecord {
+    pub uuid: String,
+    pub name: String,
+    pub slug: String,
+    pub parent_id: Option<i64>,
+    /// Ruta materializada ya calculada con [`crate::domain::category::child_path`].
+    pub path: String,
+    pub sort_order: i64,
+    pub created_at: String,
+}
+
+/// Lectura de una fila `category` para la UI.
+#[derive(Debug, Clone)]
+pub struct CategoryRecord {
+    pub id: i64,
+    pub uuid: String,
+    pub name: String,
+    pub parent_id: Option<i64>,
+    pub path: String,
+    pub sort_order: i64,
+}
+
+/// Escritura y lectura del árbol de categorías (RF-03).
+#[async_trait]
+pub trait CategoryRepo: Send + Sync {
+    /// Inserta una categoría y devuelve su id. La unicidad (RN-10) y la regla de
+    /// ciclo (RN-15) se validan en el servicio antes de llamar.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la inserción falla.
+    async fn create_category(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        record: &NewCategoryRecord,
+    ) -> Result<i64, StorageError>;
+
+    /// Actualiza el `path` de una categoría. Sirve para cerrar el ciclo del
+    /// camino materializado: el `path` incluye el propio id, que recién se
+    /// conoce después del `INSERT`.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn update_path(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        id: i64,
+        path: &str,
+    ) -> Result<(), StorageError>;
+
+    /// Lista el árbol completo ordenado por `path` (orden jerárquico natural).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_categories(&self, pool: &SqlitePool)
+        -> Result<Vec<CategoryRecord>, StorageError>;
+
+    /// Busca una categoría por nombre dentro de un padre. Sirve para validar
+    /// RN-10 (unicidad hermano) antes de insertar.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn find_by_name(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        parent_id: Option<i64>,
+        name: &str,
+    ) -> Result<Option<i64>, StorageError>;
+
+    /// Busca una categoría por id. Sirve para validar que una asignación del
+    /// `PromptWriter` apunta a una fila existente y para leer su nombre.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn find_by_id(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        id: i64,
+    ) -> Result<Option<CategoryRecord>, StorageError>;
 }

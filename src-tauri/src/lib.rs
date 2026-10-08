@@ -48,6 +48,9 @@ pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
         commands::prompt::prompt_create,
         commands::prompt::prompt_search,
+        commands::taxonomy::category_create,
+        commands::taxonomy::category_list,
+        commands::taxonomy::tag_list,
     ])
 }
 
@@ -66,7 +69,15 @@ pub fn run() {
     if cfg!(debug_assertions) || std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api/bindings.ts");
         match specta_builder.export(specta_typescript::Typescript::default(), path) {
-            Ok(()) => tracing::info!(path, "bindings TypeScript exportados"),
+            Ok(()) => {
+                tracing::info!(path, "bindings TypeScript exportados");
+                // Con la var de entorno explícita el único objetivo es
+                // regenerar bindings: salir ací evita levantar la GUI en CI
+                // (D-31). En desarrollo (\`debug_assertions\`) sí se sigue.
+                if std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
+                    return;
+                }
+            }
             Err(error) => {
                 tracing::error!(%error, "no se pudieron exportar los bindings TypeScript")
             }

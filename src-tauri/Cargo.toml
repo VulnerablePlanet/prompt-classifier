@@ -56,6 +56,10 @@ default = []
 # Producción: el frontend se sirve desde el bundle, no desde el dev server.
 custom-protocol = ["tauri/custom-protocol"]
 
+[dev-dependencies]
+# Tests de integración con base temporal real en archivo (D-23).
+tempfile = "3"
+
 [profile.release]
 panic = "abort"
 codegen-units = 1

@@ -2,14 +2,27 @@
   import { api } from '$lib/api/client';
   import { t } from '$lib/i18n';
   import { createSearchStore } from '$lib/stores/search.svelte';
+  import { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
   import PromptCard from '$lib/components/PromptCard.svelte';
 
   const search = createSearchStore();
+  const taxonomy = createTaxonomyStore();
 
   let body = $state('');
   let tags = $state('');
+  // `null` = sin categoría (RF-03). El id cruza la frontera como string (D-07).
+  let categoryId = $state<string>('');
   let saving = $state(false);
   let toast = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  // RN-09: tope de tags por prompt. Duplica el límite del dominio para que el
+  // rechazo llegue desde la UI antes de golpear el backend (D-19 muestra el
+  // texto i18n del catálogo).
+  const MAX_TAGS_PER_PROMPT = 32;
+
+  $effect(() => {
+    void taxonomy.load();
+  });
 
   $effect(() => {
     if (!toast) return;
@@ -25,14 +38,22 @@
       return;
     }
 
+    // RN-09: el tope se mide sobre la lista limpia (sin vacíos) antes de enviar.
+    const cleanTags = tags
+      .split(',')
+      .map((tag) => tag.trim())
+      .filter((tag) => tag.length > 0);
+    if (cleanTags.length > MAX_TAGS_PER_PROMPT) {
+      toast = { kind: 'error', text: t('tag.too_many') };
+      return;
+    }
+
     saving = true;
     const result = await api.prompt.create({
       title: null,
       body,
-      tags: tags
-        .split(',')
-        .map((tag) => tag.trim())
-        .filter((tag) => tag.length > 0),
+      tags: cleanTags,
+      categoryId: categoryId || null,
       source: 'editor',
     });
     saving = false;
@@ -65,8 +86,32 @@
 <section aria-labelledby="editor-heading">
   <h2 id="editor-heading">{t('ui.save')}</h2>
   <textarea id="prompt-body" bind:value={body} placeholder={t('ui.body_label')} rows="6"></textarea>
+  <label for="prompt-category">{t('ui.category_label')}</label>
+  <select id="prompt-category" bind:value={categoryId}>
+    <option value={null}>{t('ui.category_none')}</option>
+    {#each taxonomy.categories as category (category.id)}
+      <!-- El camino materializado muestra la jerarquía completa (D-10). -->
+      <option value={category.id}>{category.path} {category.name}</option>
+    {/each}
+  </select>
   <label for="prompt-tags">{t('ui.tags_label')}</label>
-  <input id="prompt-tags" type="text" bind:value={tags} />
+  <input id="prompt-tags" type="text" bind:value={tags} aria-describedby="tags-hint" />
+  <p id="tags-hint">{t('ui.tags_hint')}</p>
+  {#if taxonomy.tagNames.length > 0}
+    <p class="suggestions" aria-label={t('ui.suggestions_label')}>
+      {#each taxonomy.tagNames as suggestion (suggestion)}
+        <button
+          type="button"
+          class="chip"
+          onclick={() => {
+            const current = tags.split(',').map((tag) => tag.trim());
+            if (current.includes(suggestion)) return;
+            tags = [...current.filter(Boolean), suggestion].join(', ');
+          }}>{suggestion}</button
+        >
+      {/each}
+    </p>
+  {/if}
   <button type="button" onclick={save} disabled={saving}>
     {saving ? t('ui.saving') : t('ui.save')}
   </button>
@@ -131,6 +176,19 @@
   button:disabled {
     opacity: 0.6;
     cursor: progress;
+  }
+  .suggestions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+    margin-block: 0.5rem;
+  }
+  .chip {
+    padding: 0.2rem 0.55rem;
+    font-size: 0.8rem;
+    background: oklch(94% 0 0);
+    color: oklch(25% 0 0);
+    border: 1px solid oklch(50% 0 0 / 0.2);
   }
   .toast {
     position: fixed;

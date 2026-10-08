@@ -20,6 +20,28 @@ export const commands = {
 	 *  [`AppError`] con `kind` `storage` si la consulta falla.
 	 */
 	promptSearch: (query: SearchQuery) => typedError<SearchResultDto, AppError>(__TAURI_INVOKE("prompt_search", { query })),
+	/**
+	 *  Crea una categoría. Respeta RN-10 (unicidad entre hermanos).
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation` (nombre vacío o demasiado largo), `not_found`
+	 *  (padre inexistente) o `conflict` (hermano duplicado).
+	 */
+	categoryCreate: (input: CreateCategoryInput) => typedError<CategoryDto, AppError>(__TAURI_INVOKE("category_create", { input })),
+	/**
+	 *  Lista el árbol completo de categorías ordenado por camino.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `storage` si la lectura falla.
+	 */
+	categoryList: () => typedError<CategoryDto[], AppError>(__TAURI_INVOKE("category_list")),
+	/**
+	 *  Lista el vocabulario de tags ordenado por uso (sugerencias, RF-04).
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `storage` si la lectura falla.
+	 */
+	tagList: () => typedError<TagDto[], AppError>(__TAURI_INVOKE("tag_list")),
 };
 
 /* Types */
@@ -43,12 +65,34 @@ export type CaptureSource =
 /**  Importacion masiva. */
 "import";
 
+/**  Categoría leída por la UI, con su posición en el árbol (D-10). */
+export type CategoryDto = {
+	id: IdString,
+	uuid: string,
+	name: string,
+	/**  `None` si es raíz. */
+	parentId: IdString | null,
+	/**  Camino materializado (`/`/`/padre/`), útil para ordenar y mostrar breadcrumbs. */
+	path: string,
+	sortOrder: IdString,
+};
+
+/**  Entrada para crear una categoría (RF-03). */
+export type CreateCategoryInput = {
+	/**  Nombre a mostrar; se valida contra el dominio (RN-10). */
+	name: string,
+	/**  Id de la categoría padre. `None` = raíz del árbol. */
+	parentId: IdString | null,
+};
+
 export type CreatePromptInput = {
 	/**  Si es None o vacio, se deriva del cuerpo. */
 	title: string | null,
 	body: string,
 	/**  Nombres de etiquetas; la capa de servicios resuelve el vocabulario. */
 	tags: string[],
+	/**  Id de la categoria asignada (RF-03). Opcional: un prompt puede no tenerla. */
+	categoryId: IdString | null,
 	source: CaptureSource,
 };
 
@@ -98,6 +142,18 @@ export type SearchQuery = {
 export type SearchResultDto = {
 	items: SearchHitDto[],
 	hasMore: boolean,
+};
+
+/**  Tag del vocabulario, ordenado por uso para sugerencias (RF-04, RN-09). */
+export type TagDto = {
+	id: IdString,
+	uuid: string,
+	name: string,
+	/**  Versión normalizada para URLs/claves (RN-09). */
+	slug: string,
+	/**  Color opcional asignado por el usuario (v1: siempre `null`). */
+	color: string | null,
+	usageCount: IdString,
 };
 
 /* Tauri Specta runtime */

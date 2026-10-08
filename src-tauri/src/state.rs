@@ -9,12 +9,14 @@ use tauri::{AppHandle, Manager};
 
 use crate::errors::AppError;
 use crate::infrastructure::{clock::SystemClock, db::Database, migrator};
-use crate::services::{PromptWriter, SearchService};
+use crate::services::{CategoryService, PromptWriter, SearchService, TagService};
 
 pub struct AppState {
     pub db: Database,
     pub prompt_writer: PromptWriter,
     pub search: SearchService,
+    pub categories: CategoryService,
+    pub tags: TagService,
 }
 
 impl AppState {
@@ -39,8 +41,10 @@ impl AppState {
 
             let clock = Arc::new(SystemClock);
             Ok(Self {
-                prompt_writer: PromptWriter::new(db.clone(), clock),
+                prompt_writer: PromptWriter::new(db.clone(), clock.clone()),
                 search: SearchService::new(db.clone()),
+                categories: CategoryService::new(db.clone(), clock),
+                tags: TagService::new(db.clone()),
                 db,
             })
         })

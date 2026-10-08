@@ -11,7 +11,6 @@
   "migration.checksum_mismatch": "Las migraciones locales fueron alteradas.",
   "migration.invariant": "El esquema de la base no quedó completo.",
   "migration.fts5": "Esta build no soporta búsqueda de texto completo.",
-
   "ui.title": "PromptVault",
   "ui.subtitle": "Clasificador de prompts local-first",
   "ui.body_label": "Prompt",
@@ -22,5 +21,18 @@
   "ui.saved": "Prompt guardado",
   "ui.no_results": "No se encontraron prompts.",
   "ui.results_one": "1 resultado",
-  "ui.results_many": "{count} resultados"
+  "ui.results_many": "{count} resultados",
+  "category.name.empty": "El nombre de la categoría no puede estar vacío.",
+  "category.name.too_long": "El nombre de la categoría supera el límite.",
+  "category.duplicate": "Ya existe una categoría con ese nombre en este nivel.",
+  "category.parent.not_found": "La categoría padre seleccionada no existe.",
+  "category.id.invalid": "El identificador de categoría no es válido.",
+  "tag.name.empty": "El nombre de la etiqueta no puede estar vacío.",
+  "tag.name.too_long": "El nombre de la etiqueta supera el límite.",
+  "tag.too_many": "Un prompt no puede tener más de 32 etiquetas.",
+  "prompt.id.invalid": "El identificador enviado no es un número válido.",
+  "ui.category_label": "Categoría",
+  "ui.category_none": "Sin categoría",
+  "ui.suggestions_label": "Sugerencias",
+  "ui.tags_hint": "Separa las etiquetas con comas."
 }

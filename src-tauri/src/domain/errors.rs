@@ -6,6 +6,13 @@ use thiserror::Error;
 pub const MAX_BODY_BYTES: usize = 32 * 1024;
 /// Límite del título de un prompt (RN-13).
 pub const MAX_TITLE_CHARS: usize = 200;
+/// Límite del nombre visible de tags y categorías (RN-09, RN-10).
+pub const MAX_NAME_CHARS: usize = 60;
+/// Límite de tags asignables a un prompt (RN-09). Mantiene la lista de ids
+/// por debajo de `SQLITE_MAX_VARIABLE_NUMBER` (999 en builds antiguas), de
+/// modo que el `UPDATE ... WHERE id IN (...)` de `usage_count` nunca se queda
+/// sin parámetros host y revierte el save entero.
+pub const MAX_TAGS_PER_PROMPT: usize = 32;
 
 #[derive(Debug, Error)]
 pub enum PromptDomainError {
@@ -23,6 +30,21 @@ pub enum CategoryDomainError {
     NotFound { id: i64 },
     #[error("la operación crearía un ciclo en el árbol de categorías")]
     Cycle,
+    #[error("el nombre no puede estar vacío")]
+    EmptyName,
+    #[error("el nombre supera el límite de {limit} caracteres")]
+    NameTooLong { limit: usize },
+}
+
+/// Errores del vocabulario de tags (RN-09).
+#[derive(Debug, Error)]
+pub enum TagDomainError {
+    #[error("el nombre del tag no puede estar vacío")]
+    EmptyName,
+    #[error("el nombre del tag supera el límite de {limit} caracteres")]
+    NameTooLong { limit: usize },
+    #[error("un prompt no puede tener más de {limit} tags")]
+    TooManyTags { limit: usize },
 }
 
 /// RN-13: valida el cuerpo. Función pura del dominio.

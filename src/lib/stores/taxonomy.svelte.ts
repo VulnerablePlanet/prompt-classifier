@@ -1,0 +1,76 @@
+/**
+ * Store del vocabulario (categorías + tags) con Runes (Svelte 5).
+ *
+ * Carga perezosa una sola vez y cachea; la UI no conoce `invoke` (D-18).
+ * Los errores se exponen como código, no como excepción (D-19).
+ */
+import { api } from '$lib/api/client';
+import type { CategoryDto, TagDto } from '$lib/api/bindings';
+
+export function createTaxonomyStore() {
+  let categories = $state<CategoryDto[]>([]);
+  let tags = $state<TagDto[]>([]);
+  let status = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
+  let errorCode = $state<string | null>(null);
+  let loaded = $state(false);
+
+  /** Carga categorías y tags si todavía no se hizo. Idempotente. */
+  async function load(): Promise<void> {
+    if (loaded) {
+      return;
+    }
+    status = 'loading';
+    errorCode = null;
+
+    // Carga en paralelo: son lecturas independientes.
+    const [categoryResult, tagResult] = await Promise.all([api.category.list(), api.tag.list()]);
+
+    if (!categoryResult.ok) {
+      errorCode = categoryResult.error.code;
+      status = 'error';
+      return;
+    }
+
+    if (!tagResult.ok) {
+      errorCode = tagResult.error.code;
+      status = 'error';
+      return;
+    }
+
+    categories = categoryResult.value;
+    tags = tagResult.value;
+    status = 'ready';
+    loaded = true;
+  }
+
+  /** Fuerza una recarga (p. ej. después de crear una categoría). */
+  async function reload(): Promise<void> {
+    loaded = false;
+    await load();
+  }
+
+  return {
+    get categories(): CategoryDto[] {
+      return categories;
+    },
+    get tags(): TagDto[] {
+      return tags;
+    },
+    get status(): 'idle' | 'loading' | 'ready' | 'error' {
+      return status;
+    },
+    get errorCode(): string | null {
+      return errorCode;
+    },
+    /** Categorías raíz únicamente (las hijas se anidan por `parentId`). */
+    get roots(): CategoryDto[] {
+      return categories.filter((category) => category.parentId === null);
+    },
+    /** Nombres de tags para el autocompletado del formulario. */
+    get tagNames(): string[] {
+      return tags.map((tag) => tag.name);
+    },
+    load,
+    reload,
+  };
+}
