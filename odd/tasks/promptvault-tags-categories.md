@@ -180,7 +180,8 @@ límite de privilegios).
 
 ## Evidencia
 
-- Commit work-unit pendiente de crear (el usuario decide cuándo commitear).
+- Commit work-unit `220bc37` — `feat(taxonomy): tags and categories slice with
+  per-prompt tag limit`, 35 archivos, pusheado a `origin/main`.
 - Decisiones D-33..D-36 pendientes de persistir como ADRs en `docs/decisions/`.
 - Revisión nativa cerrada en parcial: solo `review-risk` admitido; los 3
   lenses restantes declarados inalcanzables por glm-5.3 (404 a nivel cuenta).
