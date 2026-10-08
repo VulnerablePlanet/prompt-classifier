@@ -62,7 +62,13 @@ buscar prompts, con migraciones SQLite + FTS5 y contrato IPC tipado de punta a p
 
 ## Notas de diseño (no reabrir)
 
-Decisiones D-01…D-30 en `docs/decisions/` (por documentar en ADRs) y en las fases 1–4.
+Decisiones D-01…D-30 (de las fases 1–4) migradas a `docs/decisions/` en la
+medida que hay evidencia: **D-07…D-21 sí** están en el código y se persistieron
+como `adr-007…adr-021` (ver el `README.md` del directorio). **D-01…D-06,
+D-12, D-13 y D-22…D-30 no tienen ninguna referencia en este repo** — los
+documentos de las fases 1–4 nunca se commitearon acá, así que quedan pendientes
+hasta que se recuperen esas fuentes; no se reconstruyeron a ciegas para no
+inventar decisiones.
 
 ## Evidencia
 
