@@ -68,7 +68,7 @@ src/            # Frontend Svelte 5
   lib/stores/   # estado con Runes ($state/$derived/$effect)
 src-tauri/      # Núcleo Rust
   migrations/   # SQL versionado, apénd-only e inmutable
-docs/decisions/ # ADRs (D-01…D-30)
+docs/decisions/ # ADRs (D-01…D-36)
 odd/tasks/      # tracking ODD
 ```
 

@@ -72,8 +72,8 @@ pub fn run() {
             Ok(()) => {
                 tracing::info!(path, "bindings TypeScript exportados");
                 // Con la var de entorno explícita el único objetivo es
-                // regenerar bindings: salir ací evita levantar la GUI en CI
-                // (D-31). En desarrollo (\`debug_assertions\`) sí se sigue.
+                // regenerar bindings: salir acá evita levantar la GUI en CI
+                // (D-36). En desarrollo (`debug_assertions`) sí se sigue.
                 if std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
                     return;
                 }

@@ -182,7 +182,8 @@ límite de privilegios).
 
 - Commit work-unit `220bc37` — `feat(taxonomy): tags and categories slice with
   per-prompt tag limit`, 35 archivos, pusheado a `origin/main`.
-- Decisiones D-33..D-36 pendientes de persistir como ADRs en `docs/decisions/`.
+- Decisiones D-33..D-36 persistidas como ADRs en `docs/decisions/` (adr-033
+  … adr-036).
 - Revisión nativa cerrada en parcial: solo `review-risk` admitido; los 3
   lenses restantes declarados inalcanzables por glm-5.3 (404 a nivel cuenta).
 - Hallazgo de tags sin tope **corregido** (ver "Fix aplicado" arriba).
