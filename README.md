@@ -5,14 +5,14 @@ prompts sin depender de la nube. Privacidad por diseño (RNF-02): nada sale del 
 
 ## Stack
 
-| Capa          | Tecnología                                                     |
-| ------------- | -------------------------------------------------------------- |
-| UI            | Svelte 5 (Runes) + TypeScript                                  |
-| Desktop/móvil | Tauri 2                                                        |
-| Núcleo        | Rust (capas: commands → services → repositories → SQLite)      |
-| Persistencia  | SQLite vía `tauri-plugin-sql` (migraciones versionadas + FTS5) |
-| Contrato IPC  | `tauri-specta` (tipos generados, sin drift)                    |
-| Build         | pnpm + Vite + tauri-cli                                        |
+| Capa          | Tecnología                                                |
+| ------------- | --------------------------------------------------------- |
+| UI            | Svelte 5 (Runes) + TypeScript                             |
+| Desktop/móvil | Tauri 2                                                   |
+| Núcleo        | Rust (capas: commands → services → repositories → SQLite) |
+| Persistencia  | SQLite vía `sqlx` (migraciones versionadas + FTS5)        |
+| Contrato IPC  | `tauri-specta` (tipos generados, sin drift)               |
+| Build         | pnpm + Vite + tauri-cli                                   |
 
 ## Requisitos
 
@@ -41,8 +41,8 @@ pnpm tauri android build
 
 Limitaciones conocidas de Android (ver FASE 4 del diseño):
 
-- **FTS5** depende de cómo se compila SQLite bundled del plugin, no del dispositivo. Hay un
-  test que lo verifica (`src-tauri/tests/fts5_check.rs`).
+- **FTS5** depende de cómo se compiló el SQLite embebido en `sqlx`, no del
+  dispositivo. Hay un test que lo verifica (`src-tauri/tests/fts5_check.rs`).
 - El **share-sheet** (US-03) queda para v1.1: necesita `intent-filter` nativo.
 - WebView del sistema: probar en dispositivo físico, no solo emulador.
 

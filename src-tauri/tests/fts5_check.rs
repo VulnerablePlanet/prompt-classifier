@@ -1,8 +1,11 @@
 //! Verificación del spike R-01: FTS5 habilitado en el SQLite embebido.
 //!
 //! Ejecutar con `cargo test --test fts5_check --release`.
-//! Si este test falla en Android, el build de tauri-plugin-sql no compiló
-//! SQLite con FTS5 y hay que caer al fallback documentado en el README.
+//! Si este test falla en Android, la build de SQLite de `sqlx` no incluye FTS5
+//! y hay que caer al fallback documentado en el README.
+//!
+//! La app abre la base con `sqlx` directamente (D-17), sin plugin SQL: lo que
+//! este test verifica es la build de SQLite que trae `sqlx`, no la del plugin.
 
 use sqlx::sqlite::SqlitePoolOptions;
 
