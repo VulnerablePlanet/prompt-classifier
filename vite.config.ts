@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { fileURLToPath, URL } from 'node:url';
 
@@ -28,5 +28,13 @@ export default defineConfig({
   build: {
     target: 'es2022',
     sourcemap: !!process.env['TAURI_ENV_DEBUG'],
+  },
+
+  // Tests del frontend (D-19/validación). `environment: node` porque la lógica
+  // bajo prueba es pura (i18n, cliente IPC); los stores con runes y los
+  // componentes se prueban vía reglas de tipo y ESLint, no con un DOM.
+  test: {
+    environment: 'node',
+    include: ['src/**/*.{test,spec}.ts'],
   },
 });

@@ -42,7 +42,11 @@ export function createSearchStore() {
 
   function schedule(): void {
     clearTimeout(debounce);
-    debounce = setTimeout(run, DEBOUNCE_MS);
+    // `setTimeout` espera un callback `void`: la promesa se descarta a propósito
+    // porque `run` ya encamina su propio error al store (`status`/`errorCode`).
+    debounce = setTimeout(() => {
+      void run();
+    }, DEBOUNCE_MS);
   }
 
   return {
