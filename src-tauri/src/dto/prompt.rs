@@ -11,6 +11,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::domain::excerpt::TextSegment;
 use crate::domain::prompt::{Prompt, PromptStatus};
 
 /// Identificador o contador en la frontera IPC: siempre texto.
@@ -99,13 +100,40 @@ pub struct SearchQuery {
     pub offset: Option<IdString>,
 }
 
+/// Fragmento plano del excerpt, con su condición de coincidencia.
+///
+/// Viaja como `text` + `matched`, **nunca** como marcado HTML. Antes el excerpt
+/// venía como `String` con `<mark>` incrustado y el frontend lo pintaba con
+/// `{@html}`, lo que hacía que el cuerpo del prompt —texto del usuario, sin
+/// sanear— se ejecutara como HTML.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ExcerptSegment {
+    /// Texto plano: puede contener `<`, `&` o `<script>` y llega intacto. El
+    /// consumidor debe renderizarlo escapando.
+    pub text: String,
+    /// `true` si el fragmento cae dentro de una coincidencia de la búsqueda.
+    pub matched: bool,
+}
+
+impl From<TextSegment> for ExcerptSegment {
+    fn from(segment: TextSegment) -> Self {
+        Self {
+            text: segment.text,
+            matched: segment.matched,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchHitDto {
     pub id: IdString,
     pub title: String,
-    /// Fragmento con `<mark>` alrededor de las coincidencias (FTS5 snippet).
-    pub excerpt: String,
+    /// Resumen del prompt partido en fragmentos, con la coincidencia marcada
+    /// (D-09). Segmentos en vez de HTML: el frontend marca con `<mark>` sobre
+    /// texto escapado por Svelte y no necesita `{@html}` en ningún punto.
+    pub excerpt: Vec<ExcerptSegment>,
     pub is_favorite: bool,
     /// Contador de usos (RN-12).
     pub use_count: IdString,

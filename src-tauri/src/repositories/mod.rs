@@ -115,6 +115,12 @@ pub trait SearchRepo: Send + Sync {
 pub struct SearchHit {
     pub id: i64,
     pub title: String,
+    /// Resumen crudo devuelto por `snippet()`, con las coincidencias marcadas
+    /// por [`crate::domain::excerpt::MATCH_BEGIN`]/`MATCH_END`.
+    ///
+    /// Sigue siendo una `String` porque el formato de marcado es un detalle del
+    /// SQL: lo interpreta [`crate::domain::excerpt::to_segments`] en la capa de
+    /// servicios, no el repositorio.
     pub excerpt: String,
     pub is_favorite: bool,
     pub use_count: i64,

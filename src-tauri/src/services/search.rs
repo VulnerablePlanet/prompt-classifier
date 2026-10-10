@@ -2,8 +2,9 @@
 
 use std::sync::Arc;
 
+use crate::domain::excerpt::to_segments;
 use crate::domain::search::sanitize_fts_match;
-use crate::dto::{IdString, SearchHitDto, SearchQuery, SearchResultDto};
+use crate::dto::{ExcerptSegment, IdString, SearchHitDto, SearchQuery, SearchResultDto};
 use crate::errors::AppError;
 use crate::infrastructure::db::Database;
 use crate::repositories::sqlite::SqliteSearchRepo;
@@ -62,7 +63,13 @@ impl From<SearchHit> for SearchHitDto {
         Self {
             id: hit.id.into(),
             title: hit.title,
-            excerpt: hit.excerpt,
+            // El repositorio devuelve el snippet con los delimitadores crudos
+            // de FTS5; acá se traduce a segmentos planos. El servicio es la
+            // capa que conoce el formato del IPC, no el SQL.
+            excerpt: to_segments(&hit.excerpt)
+                .into_iter()
+                .map(ExcerptSegment::from)
+                .collect(),
             is_favorite: hit.is_favorite,
             use_count: hit.use_count.into(),
             updated_at: hit.updated_at,

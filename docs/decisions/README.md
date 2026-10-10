@@ -40,6 +40,12 @@ su contexto y las alternativas que se descartaron.
 | [adr-035](adr-035.md) | D-35 — `path` materializado en dos pasos            | Aceptada |
 | [adr-036](adr-036.md) | D-36 — export de bindings sale temprano en CI       | Aceptada |
 
+### Cierre de XSS en resultados de búsqueda
+
+| ADR                   | Decisión                                        | Estado   |
+| --------------------- | ----------------------------------------------- | -------- |
+| [adr-037](adr-037.md) | D-37 — el excerpt viaja como segmentos, no HTML | Aceptada |
+
 ## Pendientes (sin fuente en este repositorio)
 
 Las decisiones **D-01…D-06, D-12, D-13 y D-22…D-30** pertenecen a las fases
