@@ -239,6 +239,10 @@ pub trait CategoryRepo: Send + Sync {
     /// camino materializado: el `path` incluye el propio id, que recién se
     /// conoce después del `INSERT`.
     ///
+    /// `now` lo pasa el servicio desde su `Clock` inyectado (D-21): el
+    /// repositorio no puede leer el reloj del sistema por su cuenta, porque
+    /// eso haría no determinista el `updated_at` en los tests.
+    ///
     /// # Errors
     /// [`StorageError`] si la actualización falla.
     async fn update_path(
@@ -246,6 +250,7 @@ pub trait CategoryRepo: Send + Sync {
         transaction: &mut Transaction<'_, Sqlite>,
         id: i64,
         path: &str,
+        now: &str,
     ) -> Result<(), StorageError>;
 
     /// Lista el árbol completo ordenado por `path` (orden jerárquico natural).
