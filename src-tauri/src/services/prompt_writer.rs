@@ -280,18 +280,31 @@ async fn assign_tags(
     tag_ids: &[i64],
     now: &str,
 ) -> Result<(), AppError> {
-    for tag_id in tag_ids {
-        sqlx::query(
-            "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT (prompt_id, tag_id) DO NOTHING",
-        )
-        .bind(prompt_id)
-        .bind(tag_id)
-        .bind(now)
-        .execute(&mut **transaction)
-        .await?;
+    // Sin tags no hay ni INSERT ni `bump_usage` que hacer (`bump_usage` con
+    // lista vacía ya es un no-op).
+    if tag_ids.is_empty() {
+        return Ok(());
     }
+
+    // Una sola sentencia multi-fila en vez de un INSERT por tag: mismo patrón
+    // que D-34 para `usage_count`, y evita hasta 32 round-trips en la
+    // transacción del guardado.
+    let filas = std::iter::repeat("(?, ?, ?)")
+        .take(tag_ids.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
+         VALUES {filas}
+         ON CONFLICT (prompt_id, tag_id) DO NOTHING"
+    );
+
+    let mut query = sqlx::query(&sql);
+    for tag_id in tag_ids {
+        query = query.bind(prompt_id).bind(tag_id).bind(now);
+    }
+    query.execute(&mut **transaction).await?;
+
     tags.bump_usage(transaction, tag_ids).await?;
     Ok(())
 }

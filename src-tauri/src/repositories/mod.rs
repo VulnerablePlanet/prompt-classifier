@@ -17,6 +17,9 @@ pub enum StorageError {
     VersionNotFound { prompt_id: i64, version: i64 },
     #[error("índice FTS inconsistente para el prompt {0}")]
     FtsDrift(i64),
+    /// Invariante rota: un tag recién insertado no se puede leer.
+    #[error("el tag '{0}' no aparece en la base tras insertarlo")]
+    TagMissing(String),
 }
 
 /// Registro para crear la fila `prompt` (denormalización de la versión current).

@@ -1,5 +1,7 @@
 //! Escritura y lectura del vocabulario de `tag` sobre SQLite (RF-04).
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
 use sqlx::{Row, Sqlite, Transaction};
 
@@ -16,42 +18,49 @@ impl TagRepo for SqliteTagRepo {
         names: &[String],
         now: &str,
     ) -> Result<Vec<ResolvedTag>, StorageError> {
-        let mut resolved = Vec::with_capacity(names.len());
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
 
-        for name in names {
-            // La columna `tag.name` ya es `COLLATE NOCASE` (RN-09), así que la
-            // comparación por nombre ignora la capitalización.
-            let existing: Option<(i64, String, String)> = sqlx::query_as(
-                "SELECT id, name, slug FROM tag WHERE name = ?1 AND status = 'active'",
-            )
-            .bind(name)
-            .fetch_optional(&mut **transaction)
-            .await?;
+        let pedidos: Vec<&str> = names.iter().map(String::as_str).collect();
 
-            let tag = match existing {
-                Some((id, canonical_name, slug)) => ResolvedTag {
-                    id,
-                    name: canonical_name,
-                    slug,
-                    created_now: false,
-                },
-                None => {
-                    let record = NewTagRecord {
-                        uuid: uuid::Uuid::now_v7().to_string(),
-                        name: name.clone(),
-                        slug: crate::domain::tag::slugify(name),
-                        created_at: now.to_string(),
-                    };
-                    let id = insert_tag(transaction, &record).await?;
-                    ResolvedTag {
-                        id,
-                        name: record.name,
-                        slug: record.slug,
-                        created_now: true,
-                    }
-                }
+        // Una sola lectura para TODOS los nombres (D-34, mismo criterio que
+        // `bump_usage`): antes era un SELECT por tag, hasta 32 round-trips
+        // dentro de la transacción de guardado.
+        let existentes = select_by_names(transaction, &pedidos).await?;
+
+        let faltantes: Vec<&str> = pedidos
+            .iter()
+            .copied()
+            .filter(|name| !existentes.contains_key(&clave(name)))
+            .collect();
+
+        let mut creados: HashMap<String, (i64, String, String)> = HashMap::new();
+        if !faltantes.is_empty() {
+            insert_tags(transaction, &faltantes, now).await?;
+            // Segunda lectura solo si hubo que crear filas: los ids salen de la
+            // base, no del orden de retorno de un `RETURNING` multi-fila, que
+            // SQLite no garantiza.
+            creados = select_by_names(transaction, &faltantes).await?;
+        }
+
+        let mut resolved = Vec::with_capacity(pedidos.len());
+        for name in pedidos {
+            let (fila, created_now) = match existentes.get(&clave(name)) {
+                Some(fila) => (fila, false),
+                None => (
+                    creados
+                        .get(&clave(name))
+                        .ok_or_else(|| StorageError::TagMissing((*name).to_string()))?,
+                    true,
+                ),
             };
-            resolved.push(tag);
+            resolved.push(ResolvedTag {
+                id: fila.0,
+                name: fila.1.clone(),
+                slug: fila.2.clone(),
+                created_now,
+            });
         }
 
         Ok(resolved)
@@ -107,21 +116,87 @@ impl TagRepo for SqliteTagRepo {
     }
 }
 
-/// Inserta una fila de `tag` y devuelve su id.
-async fn insert_tag(
+/// Clave de comparación para el mapa en memoria.
+///
+/// Usa plegado ASCII porque es exactamente lo que hace `COLLATE NOCASE` de
+/// SQLite (RN-09): si usáramos `to_lowercase()` Unicode, dos nombres que SQLite
+/// considera distintos podrían colisionar en el mapa.
+fn clave(name: &str) -> String {
+    name.to_ascii_lowercase()
+}
+
+/// Lee todas las filas activas que casen con `names`, en UNA consulta.
+///
+/// La comparación la hace SQLite con `COLLATE NOCASE`; el mapa solo sirve para
+/// casar cada fila devuelta con el nombre pedido.
+async fn select_by_names(
     transaction: &mut Transaction<'_, Sqlite>,
-    record: &NewTagRecord,
-) -> Result<i64, StorageError> {
-    let id: i64 = sqlx::query_scalar(
+    names: &[&str],
+) -> Result<HashMap<String, (i64, String, String)>, StorageError> {
+    let placeholders = std::iter::repeat("?")
+        .take(names.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "SELECT id, name, slug FROM tag
+         WHERE status = 'active' AND name IN ({placeholders})"
+    );
+
+    let mut query = sqlx::query_as::<_, (i64, String, String)>(&sql);
+    for name in names {
+        query = query.bind(name);
+    }
+
+    let filas = query.fetch_all(&mut **transaction).await?;
+
+    Ok(filas
+        .into_iter()
+        .map(|(id, name, slug)| (clave(&name), (id, name, slug)))
+        .collect())
+}
+
+/// Inserta todas las filas nuevas en UNA sentencia multi-fila.
+///
+/// Se llama solo con nombres que la lectura previa confirmó ausentes, así que
+/// no puede chocar con la unicidad de `tag.name`. Los ids se recuperan con la
+/// lectura posterior, no con `RETURNING`: el orden de las filas devueltas por
+/// un `RETURNING` multi-fila no está garantizado por SQLite.
+async fn insert_tags(
+    transaction: &mut Transaction<'_, Sqlite>,
+    names: &[&str],
+    now: &str,
+) -> Result<(), StorageError> {
+    let records: Vec<NewTagRecord> = names
+        .iter()
+        .map(|name| NewTagRecord {
+            uuid: uuid::Uuid::now_v7().to_string(),
+            name: (*name).to_string(),
+            slug: crate::domain::tag::slugify(name),
+            created_at: now.to_string(),
+        })
+        .collect();
+
+    // 5 `?` por fila: uuid, name, slug, created_at, updated_at. Los dos
+    // últimos comparten valor, igual que en el INSERT de una sola fila.
+    let filas = std::iter::repeat("(?, ?, ?, NULL, 0, 'active', ?, ?)")
+        .take(records.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
         "INSERT INTO tag (uuid, name, slug, color, usage_count, status, created_at, updated_at)
-         VALUES (?1, ?2, ?3, NULL, 0, 'active', ?4, ?4)
-         RETURNING id",
-    )
-    .bind(&record.uuid)
-    .bind(&record.name)
-    .bind(&record.slug)
-    .bind(&record.created_at)
-    .fetch_one(&mut **transaction)
-    .await?;
-    Ok(id)
+         VALUES {filas}"
+    );
+
+    let mut query = sqlx::query(&sql);
+    for record in &records {
+        query = query
+            .bind(&record.uuid)
+            .bind(&record.name)
+            .bind(&record.slug)
+            .bind(&record.created_at)
+            .bind(&record.created_at);
+    }
+
+    query.execute(&mut **transaction).await?;
+    Ok(())
 }
