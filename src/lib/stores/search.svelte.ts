@@ -1,7 +1,7 @@
 /**
  * Store de búsqueda con Runes (Svelte 5).
  *
- * Mantiendo la regla: la UI no conoce `invoke`; habla con `api` y opera sobre
+ * Manteniendo la regla: la UI no conoce `invoke`; habla con `api` y opera sobre
  * valores `Result`, nunca excepciones.
  */
 import { api } from '$lib/api/client';
@@ -20,7 +20,21 @@ export function createSearchStore() {
 
   let debounce: ReturnType<typeof setTimeout> | undefined;
 
+  /**
+   * Secuencia monótona de búsquedas. Cada `run()` toma un número; cuando la
+   * respuesta llega, solo gana si sigue siendo la última.
+   *
+   * Sin esto hay una carrera: si la consulta de "rust" tarda 400 ms y la de
+   * "rust async" tarda 50 ms, la lenta resuelve después y pisa los resultados
+   * con los de una búsqueda que el usuario ya dejó atrás.
+   */
+  let sequence = 0;
+
+  /** `true` tras `dispose()`: el store ya no debe escribir nada. */
+  let disposed = false;
+
   async function run(): Promise<void> {
+    const mine = (sequence += 1);
     status = 'loading';
     errorCode = null;
 
@@ -30,6 +44,11 @@ export function createSearchStore() {
       limit: String(PAGE_SIZE),
       offset: '0',
     });
+
+    // Respuesta obsoleta (arrancó otra búsqueda después) o store liberado.
+    if (mine !== sequence || disposed) {
+      return;
+    }
 
     if (result.ok) {
       items = result.value.items;
@@ -47,6 +66,16 @@ export function createSearchStore() {
     debounce = setTimeout(() => {
       void run();
     }, DEBOUNCE_MS);
+  }
+
+  /**
+   * Libera el timer pendiente y bloquea nuevas escrituras. La UI lo invoca al
+   * desmontarse: sin esto, un debounce en vuelo escribiría sobre runes ya
+   * desmontados y mantendría vivo el store entero.
+   */
+  function dispose(): void {
+    disposed = true;
+    clearTimeout(debounce);
   }
 
   return {
@@ -70,5 +99,6 @@ export function createSearchStore() {
       return items.length > 0;
     },
     run,
+    dispose,
   };
 }

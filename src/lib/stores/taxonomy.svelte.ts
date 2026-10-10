@@ -14,9 +14,16 @@ export function createTaxonomyStore() {
   let errorCode = $state<string | null>(null);
   let loaded = $state(false);
 
+  /**
+   * `true` tras `dispose()`. `load()` corre en paralelo con dos llamadas IPC y
+   * puede resolver después del desmontaje: sin este flag escribiría sobre runes
+   * que ya no existen.
+   */
+  let disposed = false;
+
   /** Carga categorías y tags si todavía no se hizo. Idempotente. */
   async function load(): Promise<void> {
-    if (loaded) {
+    if (loaded || disposed) {
       return;
     }
     status = 'loading';
@@ -24,6 +31,10 @@ export function createTaxonomyStore() {
 
     // Carga en paralelo: son lecturas independientes.
     const [categoryResult, tagResult] = await Promise.all([api.category.list(), api.tag.list()]);
+
+    if (disposed) {
+      return;
+    }
 
     if (!categoryResult.ok) {
       errorCode = categoryResult.error.code;
@@ -49,6 +60,11 @@ export function createTaxonomyStore() {
     await load();
   }
 
+  /** Impide nuevas cargas y escrituras. La UI lo invoca al desmontarse. */
+  function dispose(): void {
+    disposed = true;
+  }
+
   return {
     get categories(): CategoryDto[] {
       return categories;
@@ -72,5 +88,6 @@ export function createTaxonomyStore() {
     },
     load,
     reload,
+    dispose,
   };
 }

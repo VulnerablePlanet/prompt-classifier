@@ -4,6 +4,7 @@
   import { createSearchStore } from '$lib/stores/search.svelte';
   import { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
   import PromptCard from '$lib/components/PromptCard.svelte';
+  import { onDestroy } from 'svelte';
 
   const search = createSearchStore();
   const taxonomy = createTaxonomyStore();
@@ -22,6 +23,14 @@
 
   $effect(() => {
     void taxonomy.load();
+  });
+
+  // Los stores eliminan el debounce pendiente y bloquean escrituras sobre runes
+  // que ya no existen: sin esto, una búsqueda en vuelo al cerrar escribiría
+  // sobre estado desmontado y mantendría vivo el store.
+  onDestroy(() => {
+    search.dispose();
+    taxonomy.dispose();
   });
 
   $effect(() => {
