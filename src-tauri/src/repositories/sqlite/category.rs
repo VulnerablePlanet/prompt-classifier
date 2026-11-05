@@ -84,11 +84,12 @@ impl CategoryRepo for SqliteCategoryRepo {
         transaction: &mut Transaction<'_, Sqlite>,
         id: i64,
         path: &str,
+        now: &str,
     ) -> Result<(), StorageError> {
         sqlx::query("UPDATE category SET path = ?2, updated_at = ?3 WHERE id = ?1")
             .bind(id)
             .bind(path)
-            .bind(crate::infrastructure::clock::now_iso())
+            .bind(now)
             .execute(&mut **transaction)
             .await?;
         Ok(())

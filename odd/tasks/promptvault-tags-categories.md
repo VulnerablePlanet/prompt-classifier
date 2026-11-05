@@ -106,12 +106,12 @@ exponer todo por IPC.
 Lineage `review-337a8dbfec6f7941`, tier **high** (signal `shell_process` en
 `commands/taxonomy.rs`), 4 lenses, 35 archivos, presupuesto de corrección 200.
 
-| Lens               | Estado                                              |
-| ------------------ | --------------------------------------------------- |
-| `review-risk`      | ✅ capturado y admitido                              |
-| `review-resilience`| ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
-| `review-readability`| ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
-| `review-reliability`| ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
+| Lens                 | Estado                                                       |
+| -------------------- | ------------------------------------------------------------ |
+| `review-risk`        | ✅ capturado y admitido                                      |
+| `review-resilience`  | ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
+| `review-readability` | ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
+| `review-reliability` | ⛔ declarado inalcanzable (`relay_transport_bound_exceeded`) |
 
 ### Cierre del lineage (2026-10-07)
 
@@ -172,16 +172,16 @@ límite de privilegios).
    vuelve: está rechazado para la cuenta). `nvidia/nemotron-3-super-120b-a12b`
    respondió 200 con payload grande.
 2. El lineage está en stop terminal; hace falta un START nuevo sobre un
-   candidate más chico (el contrato avisa: *reduce the candidate scope and start
-   a new review*), no se reanuda este.
+   candidate más chico (el contrato avisa: _reduce the candidate scope and start
+   a new review_), no se reanuda este.
 
 > Binario correcto: `.pi/agent/npm/node_modules/gentle-pi/.gentle-ai/v4.0.0/
-> gentle-ai.exe` (el del PATH es 2.9.1 y no parsea la authority actual).
+gentle-ai.exe` (el del PATH es 2.9.1 y no parsea la authority actual).
 
 ## Evidencia
 
 - Commit work-unit `220bc37` — `feat(taxonomy): tags and categories slice with
-  per-prompt tag limit`, 35 archivos, pusheado a `origin/main`.
+per-prompt tag limit`, 35 archivos, pusheado a `origin/main`.
 - Decisiones D-33..D-36 persistidas como ADRs en `docs/decisions/` (adr-033
   … adr-036).
 - Revisión nativa cerrada en parcial: solo `review-risk` admitido; los 3

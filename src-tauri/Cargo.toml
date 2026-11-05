@@ -21,7 +21,6 @@ sha2 = "0.10"
 
 [dependencies]
 tauri = { version = "2", features = ["specta"] }
-tauri-plugin-sql = { version = "2", features = ["sqlite"] }
 
 # Contrato IPC tipado punta a punta (D-18)
 tauri-specta = { version = "2.0.0-rc.25", features = ["typescript"] }
@@ -33,7 +32,8 @@ thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-# Persistencia: SQLite vía tauri-plugin-sql (sqlx 0.8 es la línea que usa el plugin)
+# Persistencia: SQLite directo vía sqlx 0.8. No hay plugin SQL ni acceso desde
+# el frontend: toda consulta pasa por repositorios y servicios (D-17/D-18).
 sqlx = { version = "0.8", default-features = false, features = [
   "runtime-tokio",
   "sqlite",

@@ -85,7 +85,6 @@ pub fn run() {
     }
 
     let app = tauri::Builder::default()
-        .plugin(tauri_plugin_sql::Builder::default().build())
         .invoke_handler(specta_builder.invoke_handler())
         .setup(|app| {
             let state = AppState::build(app.handle())?;

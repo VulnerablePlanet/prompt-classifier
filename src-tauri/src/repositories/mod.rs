@@ -17,6 +17,9 @@ pub enum StorageError {
     VersionNotFound { prompt_id: i64, version: i64 },
     #[error("índice FTS inconsistente para el prompt {0}")]
     FtsDrift(i64),
+    /// Invariante rota: un tag recién insertado no se puede leer.
+    #[error("el tag '{0}' no aparece en la base tras insertarlo")]
+    TagMissing(String),
 }
 
 /// Registro para crear la fila `prompt` (denormalización de la versión current).
@@ -115,6 +118,12 @@ pub trait SearchRepo: Send + Sync {
 pub struct SearchHit {
     pub id: i64,
     pub title: String,
+    /// Resumen crudo devuelto por `snippet()`, con las coincidencias marcadas
+    /// por [`crate::domain::excerpt::MATCH_BEGIN`]/`MATCH_END`.
+    ///
+    /// Sigue siendo una `String` porque el formato de marcado es un detalle del
+    /// SQL: lo interpreta [`crate::domain::excerpt::to_segments`] en la capa de
+    /// servicios, no el repositorio.
     pub excerpt: String,
     pub is_favorite: bool,
     pub use_count: i64,
@@ -230,6 +239,10 @@ pub trait CategoryRepo: Send + Sync {
     /// camino materializado: el `path` incluye el propio id, que recién se
     /// conoce después del `INSERT`.
     ///
+    /// `now` lo pasa el servicio desde su `Clock` inyectado (D-21): el
+    /// repositorio no puede leer el reloj del sistema por su cuenta, porque
+    /// eso haría no determinista el `updated_at` en los tests.
+    ///
     /// # Errors
     /// [`StorageError`] si la actualización falla.
     async fn update_path(
@@ -237,6 +250,7 @@ pub trait CategoryRepo: Send + Sync {
         transaction: &mut Transaction<'_, Sqlite>,
         id: i64,
         path: &str,
+        now: &str,
     ) -> Result<(), StorageError>;
 
     /// Lista el árbol completo ordenado por `path` (orden jerárquico natural).

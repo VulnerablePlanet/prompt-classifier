@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use crate::domain::{errors, prompt::Prompt, prompt::PromptStatus};
+use crate::domain::{errors, prompt::sanitize_prompt_body, prompt::Prompt, prompt::PromptStatus};
 use crate::dto::CreatePromptInput;
 use crate::errors::AppError;
 use crate::infrastructure::{clock::Clock, db::Database};
@@ -60,13 +60,17 @@ impl PromptWriter {
     /// [`AppError`] de validación (RN-13, RN-09) o de almacenamiento si la
     /// transacción falla.
     pub async fn create(&self, input: CreatePromptInput) -> Result<Prompt, AppError> {
-        // 1) Validación de dominio (RN-13), antes de tocar la base.
-        let body = input.body.trim();
-        errors::validate_prompt_body(body)?;
+        // 1) Saneado y validación de dominio (RN-13), antes de tocar la base.
+        //    El saneado quita los caracteres de control, incluidos los
+        //    delimitadores que el excerpt usa para marcar coincidencias
+        //    (`domain::excerpt`): así un prompt no puede fingir una
+        //    coincidencia de búsqueda ni colarse como marcado.
+        let body = sanitize_prompt_body(input.body.trim());
+        errors::validate_prompt_body(&body)?;
 
         let provided_title = input.title.as_deref().unwrap_or_default().trim();
         let title = if provided_title.is_empty() {
-            derive_title(body)
+            derive_title(&body)
         } else {
             provided_title.to_string()
         };
@@ -98,7 +102,7 @@ impl PromptWriter {
                 &NewPromptRecord {
                     uuid: uuid.clone(),
                     title: title.clone(),
-                    preview: preview_of(body),
+                    preview: preview_of(&body),
                     category_id,
                     created_at: now.clone(),
                 },
@@ -113,7 +117,7 @@ impl PromptWriter {
                     prompt_id,
                     version_number: 1, // RN-05
                     title: title.clone(),
-                    body: body.to_string(),
+                    body: body.clone(),
                     body_size,
                     token_estimate: token_estimate(body_size),
                     change_kind: change_kind_for(input.source),
@@ -154,7 +158,7 @@ impl PromptWriter {
                 FtsRecord {
                     prompt_id,
                     title: &title,
-                    body,
+                    body: &body,
                     tags: &tags_csv,
                     category: category_name.as_deref().unwrap_or_default(),
                 },
@@ -276,18 +280,31 @@ async fn assign_tags(
     tag_ids: &[i64],
     now: &str,
 ) -> Result<(), AppError> {
-    for tag_id in tag_ids {
-        sqlx::query(
-            "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
-             VALUES (?1, ?2, ?3)
-             ON CONFLICT (prompt_id, tag_id) DO NOTHING",
-        )
-        .bind(prompt_id)
-        .bind(tag_id)
-        .bind(now)
-        .execute(&mut **transaction)
-        .await?;
+    // Sin tags no hay ni INSERT ni `bump_usage` que hacer (`bump_usage` con
+    // lista vacía ya es un no-op).
+    if tag_ids.is_empty() {
+        return Ok(());
     }
+
+    // Una sola sentencia multi-fila en vez de un INSERT por tag: mismo patrón
+    // que D-34 para `usage_count`, y evita hasta 32 round-trips en la
+    // transacción del guardado.
+    let filas = std::iter::repeat("(?, ?, ?)")
+        .take(tag_ids.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
+         VALUES {filas}
+         ON CONFLICT (prompt_id, tag_id) DO NOTHING"
+    );
+
+    let mut query = sqlx::query(&sql);
+    for tag_id in tag_ids {
+        query = query.bind(prompt_id).bind(tag_id).bind(now);
+    }
+    query.execute(&mut **transaction).await?;
+
     tags.bump_usage(transaction, tag_ids).await?;
     Ok(())
 }

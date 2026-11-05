@@ -19,6 +19,11 @@ export default tseslint.config(
   prettier,
   {
     // Archivos .svelte: parser de Svelte 5 delegando el TS a tseslint.parser.
+    //
+    // `svelte/no-at-html-tags` queda ACTIVO a propósito (viene de
+    // `flat/recommended`). El excerpt de búsqueda viaja como segmentos planos
+    // (`text` + `matched`) y Svelte escapa el texto al renderizar, así que no
+    // hay ningún motivo legítimo para inyectar HTML en la UI.
     files: ['**/*.svelte'],
     languageOptions: {
       parser: svelteParser,
@@ -28,11 +33,6 @@ export default tseslint.config(
         extraFileExtensions: ['.svelte'],
       },
       globals: { ...globals.browser },
-    },
-    rules: {
-      // El excerpt de FTS5 ({@html}) ya viene sanitizado por `snippet()` en
-      // Rust; el XSS no es alcanzable y el lint ensucia el marcado.
-      'svelte/no-at-html-tags': 'off',
     },
   },
   {
@@ -69,10 +69,6 @@ export default tseslint.config(
       '@typescript-eslint/consistent-type-imports': 'error',
       '@typescript-eslint/no-floating-promises': 'error', // promesas huérfanas = bug
       '@typescript-eslint/no-misused-promises': 'error',
-
-      // El excerpt de FTS5 ({@html}) ya viene sanitizado por `snippet()` en
-      // Rust; el XSS no es alcanzable y el lint ensucia el marcado.
-      'svelte/no-at-html-tags': 'off',
 
       // D-18: invoke() solo puede salir por src/lib/api/client.ts
       'no-restricted-imports': [

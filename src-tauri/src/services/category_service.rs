@@ -91,7 +91,7 @@ impl CategoryService {
                     slug: crate::domain::tag::slugify(name),
                     path: String::new(),
                     sort_order: 0,
-                    created_at: now,
+                    created_at: now.clone(),
                 },
             )
             .await?;
@@ -101,7 +101,7 @@ impl CategoryService {
             None => "/".to_string(),
         };
         self.categories
-            .update_path(&mut transaction, id, &path)
+            .update_path(&mut transaction, id, &path, &now)
             .await?;
 
         // Se lee el registro dentro de la misma tx: no hay zweite transacción

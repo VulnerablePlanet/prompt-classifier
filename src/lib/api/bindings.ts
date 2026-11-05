@@ -99,6 +99,24 @@ export type CreatePromptInput = {
 export type ErrorKind = "validation" | "notfound" | "conflict" | "storage" | "fatal";
 
 /**
+ *  Fragmento plano del excerpt, con su condición de coincidencia.
+ * 
+ *  Viaja como `text` + `matched`, **nunca** como marcado HTML. Antes el excerpt
+ *  venía como `String` con `<mark>` incrustado y el frontend lo pintaba con
+ *  `{@html}`, lo que hacía que el cuerpo del prompt —texto del usuario, sin
+ *  sanear— se ejecutara como HTML.
+ */
+export type ExcerptSegment = {
+	/**
+	 *  Texto plano: puede contener `<`, `&` o `<script>` y llega intacto. El
+	 *  consumidor debe renderizarlo escapando.
+	 */
+	text: string,
+	/**  `true` si el fragmento cae dentro de una coincidencia de la búsqueda. */
+	matched: boolean,
+};
+
+/**
  *  Identificador o contador en la frontera IPC: siempre texto.
  * 
  *  Serializa/deserializa como un string plano (`#[serde(transparent)]`), de
@@ -123,8 +141,12 @@ export type PromptDto = {
 export type SearchHitDto = {
 	id: IdString,
 	title: string,
-	/**  Fragmento con `<mark>` alrededor de las coincidencias (FTS5 snippet). */
-	excerpt: string,
+	/**
+	 *  Resumen del prompt partido en fragmentos, con la coincidencia marcada
+	 *  (D-09). Segmentos en vez de HTML: el frontend marca con `<mark>` sobre
+	 *  texto escapado por Svelte y no necesita `{@html}` en ningún punto.
+	 */
+	excerpt: ExcerptSegment[],
 	isFavorite: boolean,
 	/**  Contador de usos (RN-12). */
 	useCount: IdString,
