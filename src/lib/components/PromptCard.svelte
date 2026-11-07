@@ -1,11 +1,19 @@
 <script lang="ts">
   import type { SearchHitDto } from '$lib/api/bindings';
+  import { formatDate, t, tc } from '$lib/i18n';
 
   let { hit }: { hit: SearchHitDto } = $props();
 </script>
 
 <article class="card">
-  <h3>{hit.title}</h3>
+  <h3>
+    {#if hit.isFavorite}
+      <!-- La estrella es decorativa; el estado se anuncia con texto. -->
+      <span class="favorite" aria-hidden="true">★</span><span class="visually-hidden"
+        >{t('ui.favorite')}:
+      </span>
+    {/if}{hit.title}
+  </h3>
   <!--
     El excerpt llega como SEGMENTOS PLANOS (`text` + `matched`), no como HTML.
     Svelte escapa `text` al interpolarlo y lo único que agregamos es el
@@ -20,38 +28,44 @@
         >{:else}{segment.text}{/if}{/each}
   </p>
   <footer>
-    <span>u{hit.useCount}</span>
-    <time>{new Date(hit.updatedAt).toLocaleDateString()}</time>
+    <span>{tc('ui.uses', hit.useCount)}</span>
+    <time datetime={hit.updatedAt}>{t('ui.updated_at', { date: formatDate(hit.updatedAt) })}</time>
   </footer>
 </article>
 
 <style>
   .card {
-    border: 1px solid oklch(50% 0 0 / 0.2);
-    border-radius: 0.5rem;
-    padding: 0.75rem 1rem;
-    margin-block-end: 0.5rem;
+    padding: var(--space-3) var(--space-4);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
   }
   h3 {
-    margin: 0 0 0.25rem;
-    font-size: 1rem;
+    margin: 0 0 var(--space-1);
+    font-size: var(--text-base);
+    overflow-wrap: anywhere;
+  }
+  .favorite {
+    color: var(--color-favorite);
+    margin-inline-end: var(--space-1);
   }
   .excerpt {
     margin: 0;
-    color: oklch(60% 0 0);
-    font-size: 0.9rem;
-  }
-  mark {
-    background: oklch(90% 0.14 95);
-    color: inherit;
-    border-radius: 0.15rem;
-    padding: 0 0.1em;
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+    overflow-wrap: anywhere;
   }
   footer {
     display: flex;
-    gap: 0.75rem;
-    margin-top: 0.5rem;
-    font-size: 0.75rem;
-    color: oklch(55% 0 0);
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-3);
+    margin-top: var(--space-2);
+    font-size: var(--text-xs);
+    color: var(--color-text-muted);
+  }
+  /* Separador visual entre metadatos, sin texto extra para lectores. */
+  footer > * + *::before {
+    content: '·';
+    content: '·' / '';
+    margin-inline-end: var(--space-3);
   }
 </style>
