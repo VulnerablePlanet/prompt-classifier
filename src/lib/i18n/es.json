@@ -14,7 +14,7 @@
   "ui.title": "PromptVault",
   "ui.subtitle": "Clasificador de prompts local-first",
   "ui.body_label": "Prompt",
-  "ui.tags_label": "Etiquetas (separadas por comas)",
+  "ui.tags_label": "Etiquetas",
   "ui.save": "Guardar prompt",
   "ui.saving": "Guardando…",
   "ui.search_placeholder": "Buscar por título, cuerpo o etiqueta…",
@@ -34,5 +34,16 @@
   "ui.category_label": "Categoría",
   "ui.category_none": "Sin categoría",
   "ui.suggestions_label": "Sugerencias",
-  "ui.tags_hint": "Separa las etiquetas con comas."
+  "ui.tags_hint": "Sepáralas con comas o elige una sugerencia. Máximo 32.",
+  "ui.new_prompt": "Nuevo prompt",
+  "ui.body_placeholder": "Escribe o pega aquí tu prompt…",
+  "ui.shortcut_hint": "o pulsa Ctrl + Enter",
+  "ui.search_heading": "Buscar",
+  "ui.searching": "Buscando…",
+  "ui.search_idle": "Escribe para buscar entre tus prompts.",
+  "ui.dismiss": "Cerrar aviso",
+  "ui.favorite": "Favorito",
+  "ui.uses_one": "1 uso",
+  "ui.uses_many": "{count} usos",
+  "ui.updated_at": "Actualizado el {date}"
 }

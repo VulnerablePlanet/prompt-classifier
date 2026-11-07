@@ -61,6 +61,12 @@ export function createSearchStore() {
 
   function schedule(): void {
     clearTimeout(debounce);
+    // La búsqueda ya está pedida aunque el debounce no haya vencido: la UI
+    // muestra "buscando" en vez de un "sin resultados" que aún no es cierto.
+    if (!disposed) {
+      status = 'loading';
+      errorCode = null;
+    }
     // `setTimeout` espera un callback `void`: la promesa se descarta a propósito
     // porque `run` ya encamina su propio error al store (`status`/`errorCode`).
     debounce = setTimeout(() => {

@@ -144,8 +144,10 @@ describe('store de búsqueda', () => {
     store.text = 'ru';
     store.text = 'rus';
 
-    // Nada se dispara mientras el usuario sigue escribiendo.
+    // Nada se dispara mientras el usuario sigue escribiendo, pero el store ya
+    // se reporta ocupado para que la UI no anuncie "sin resultados".
     expect(searchApi).not.toHaveBeenCalled();
+    expect(store.status).toBe('loading');
 
     await vi.advanceTimersByTimeAsync(200);
 
