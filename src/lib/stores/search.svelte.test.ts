@@ -35,12 +35,12 @@ function diferido() {
   return { promesa, resolver };
 }
 
-function exito(titulos: string[]): Resultado {
+function exito(titulos: string[], hasMore = false): Resultado {
   return {
     ok: true,
     value: {
       items: titulos.map(hit),
-      hasMore: false,
+      hasMore,
     },
   };
 }
@@ -177,6 +177,77 @@ describe('store de búsqueda', () => {
       text: null,
       limit: '50',
       offset: '0',
+    });
+  });
+
+  describe('paginación', () => {
+    it('loadMore no corre mientras hay una búsqueda pendiente', async () => {
+      const store = createSearchStore();
+      searchApi.mockResolvedValueOnce(exito(['a', 'b'], true));
+      store.text = 'rust';
+      await store.run();
+      // El usuario sigue escribiendo: una página de "rust" ya no le sirve.
+      store.text = 'rust async';
+      await store.loadMore();
+      expect(searchApi).toHaveBeenCalledTimes(1);
+
+      store.dispose();
+    });
+
+    it('agrega la página, actualiza hasMore y descarta duplicados', async () => {
+      const store = createSearchStore();
+      searchApi
+        .mockResolvedValueOnce(exito(['a', 'b'], true))
+        .mockResolvedValueOnce(exito(['b', 'c'], false));
+      await store.run();
+
+      expect(store.hasMore).toBe(true);
+      await store.loadMore();
+
+      expect(searchApi).toHaveBeenLastCalledWith({ text: null, limit: '50', offset: '2' });
+      expect(store.items.map((h) => h.title)).toEqual(['a', 'b', 'c']);
+      expect(store.hasMore).toBe(false);
+      expect(store.loadingMore).toBe(false);
+    });
+
+    it('no pide más páginas si el backend dice que no hay', async () => {
+      const store = createSearchStore();
+      searchApi.mockResolvedValueOnce(exito(['a'], false));
+      await store.run();
+
+      await store.loadMore();
+
+      expect(searchApi).toHaveBeenCalledTimes(1);
+    });
+
+    it('un error al paginar conserva lo cargado y se reporta aparte', async () => {
+      const store = createSearchStore();
+      searchApi.mockResolvedValueOnce(exito(['a'], true)).mockResolvedValueOnce(errorStorage());
+      await store.run();
+
+      await store.loadMore();
+
+      expect(store.items.map((h) => h.title)).toEqual(['a']);
+      expect(store.status).toBe('idle');
+      expect(store.moreErrorCode).toBe('storage.error');
+      expect(store.hasMore).toBe(true);
+    });
+
+    it('una búsqueda nueva descarta la página que estaba en vuelo', async () => {
+      const store = createSearchStore();
+      const pagina = diferido();
+      searchApi
+        .mockResolvedValueOnce(exito(['a'], true))
+        .mockReturnValueOnce(pagina.promesa)
+        .mockResolvedValueOnce(exito(['nuevo'], false));
+      await store.run();
+
+      const enVuelo = store.loadMore();
+      await store.run();
+      pagina.resolver(exito(['vieja'], false));
+      await enVuelo;
+
+      expect(store.items.map((h) => h.title)).toEqual(['nuevo']);
     });
   });
 });

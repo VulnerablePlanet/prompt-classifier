@@ -160,7 +160,10 @@
     // Con la consulta vacía el backend no lista nada por diseño: no es un
     // "sin resultados", es que todavía no se buscó.
     if (!search.text.trim()) return t('ui.search_idle');
-    return search.hasResults ? tc('ui.results', search.items.length) : t('ui.no_results');
+    if (!search.hasResults) return t('ui.no_results');
+    return search.hasMore
+      ? t('ui.results_partial', { count: search.items.length })
+      : tc('ui.results', search.items.length);
   });
 </script>
 
@@ -279,6 +282,23 @@
           <li><PromptCard {hit} /></li>
         {/each}
       </ul>
+      {#if search.hasMore && !isSearching}
+        <div class="load-more">
+          {#if search.moreErrorCode}
+            <p class="field-error" role="alert">{t(search.moreErrorCode)}</p>
+          {/if}
+          <button
+            type="button"
+            class="btn btn-secondary"
+            aria-controls="search-results"
+            aria-busy={search.loadingMore}
+            disabled={search.loadingMore}
+            onclick={() => void search.loadMore()}
+          >
+            {search.loadingMore ? t('ui.loading_more') : t('ui.load_more')}
+          </button>
+        </div>
+      {/if}
     </section>
   </main>
 
@@ -385,6 +405,13 @@
   /* Los resultados previos siguen visibles pero atenuados mientras se busca. */
   .results[aria-busy='true'] {
     opacity: 0.6;
+  }
+
+  .load-more {
+    display: grid;
+    justify-items: center;
+    gap: var(--space-2);
+    margin-block-start: var(--space-4);
   }
 
   .toast-region {

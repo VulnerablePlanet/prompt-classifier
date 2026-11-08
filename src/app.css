@@ -38,6 +38,8 @@
   /* Color — estados */
   --color-danger: oklch(52% 0.2 25);
   --color-on-danger: oklch(100% 0 0);
+  /* Texto y bordes de error sobre el fondo de la página (no sobre el aviso). */
+  --color-danger-text: oklch(52% 0.2 25);
   --color-mark-bg: oklch(90% 0.14 95);
   --color-mark-text: oklch(22% 0 0);
   --color-favorite: oklch(60% 0.16 75);
@@ -79,6 +81,7 @@
     --color-accent-soft: oklch(34% 0.08 255);
     --color-on-accent-soft: oklch(92% 0.04 255);
     --color-focus: oklch(72% 0.15 255);
+    --color-danger-text: oklch(74% 0.15 25);
     --color-mark-bg: oklch(84% 0.14 95);
     --color-favorite: oklch(82% 0.15 85);
     --shadow-overlay: 0 4px 16px rgb(0 0 0 / 55%);
@@ -154,7 +157,7 @@ mark {
   margin: 0;
   font-size: var(--text-sm);
   font-weight: 500;
-  color: var(--color-danger);
+  color: var(--color-danger-text);
 }
 
 .control {
@@ -179,7 +182,7 @@ mark {
 }
 
 .control[aria-invalid='true'] {
-  border-color: var(--color-danger);
+  border-color: var(--color-danger-text);
 }
 
 textarea.control {
@@ -212,6 +215,15 @@ textarea.control {
 
 .btn-primary:hover:not(:disabled) {
   background: var(--color-accent-hover);
+}
+
+.btn-secondary {
+  border-color: var(--color-border-strong);
+  background: transparent;
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-surface);
 }
 
 .btn:disabled {

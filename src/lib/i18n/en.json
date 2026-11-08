@@ -45,5 +45,8 @@
   "ui.favorite": "Favorite",
   "ui.uses_one": "1 use",
   "ui.uses_many": "{count} uses",
-  "ui.updated_at": "Updated {date}"
+  "ui.updated_at": "Updated {date}",
+  "ui.load_more": "Load more results",
+  "ui.loading_more": "Loading…",
+  "ui.results_partial": "Showing {count} results; more available"
 }
