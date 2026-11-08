@@ -48,5 +48,6 @@
   "ui.updated_at": "Updated {date}",
   "ui.load_more": "Load more results",
   "ui.loading_more": "Loading…",
-  "ui.results_partial": "Showing {count} results; more available"
+  "ui.results_partial": "Showing {count} results; more available",
+  "ui.language_label": "Language"
 }

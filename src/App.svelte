@@ -1,7 +1,7 @@
 <script lang="ts">
   import { api } from '$lib/api/client';
   import type { AppError } from '$lib/api/bindings';
-  import { t, tc } from '$lib/i18n';
+  import { getLocale, LOCALES, setLocale, t, tc, type Locale } from '$lib/i18n';
   import { createSearchStore } from '$lib/stores/search.svelte';
   import { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
   import PromptCard from '$lib/components/PromptCard.svelte';
@@ -17,10 +17,13 @@
   // `''` ninguna opción coincidía y el select se mostraba vacío.
   let categoryId = $state<string | null>(null);
   let saving = $state(false);
-  let toast = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+  // Avisos y errores guardan la CLAVE i18n, no el texto: así se traducen de
+  // nuevo si el usuario cambia de idioma con el mensaje en pantalla.
+  let toast = $state<{ kind: 'ok' | 'error'; key: string } | null>(null);
 
   // Errores en línea: se muestran junto al campo y se asocian por
   // `aria-describedby`, en vez de un aviso flotante que desaparece solo.
+  // Igual que el aviso, guardan la clave i18n.
   let bodyError = $state<string | null>(null);
   let tagsError = $state<string | null>(null);
   let categoryError = $state<string | null>(null);
@@ -80,18 +83,18 @@
 
   /** Lleva el error del backend al campo implicado; si no hay campo, al aviso. */
   function showError(error: AppError): void {
-    const text = t(error.code);
+    // El `code` viene de Rust y es la clave del catálogo i18n (D-19).
+    const key = error.code;
     if (error.field === 'body') {
-      bodyError = text;
+      bodyError = key;
       bodyInput?.focus();
     } else if (error.field === 'tags') {
-      tagsError = text;
+      tagsError = key;
       tagsInput?.focus();
     } else if (error.code.startsWith('category.')) {
-      categoryError = text;
+      categoryError = key;
     } else {
-      // El `code` viene de Rust y es la clave del catálogo i18n (D-19).
-      toast = { kind: 'error', text };
+      toast = { kind: 'error', key };
     }
   }
 
@@ -102,14 +105,14 @@
     categoryError = null;
 
     if (!body.trim()) {
-      bodyError = t('prompt.body.empty');
+      bodyError = 'prompt.body.empty';
       bodyInput?.focus();
       return;
     }
 
     // RN-09: el tope se mide sobre la lista limpia (sin vacíos) antes de enviar.
     if (tagList.length > MAX_TAGS_PER_PROMPT) {
-      tagsError = t('tag.too_many');
+      tagsError = 'tag.too_many';
       tagsInput?.focus();
       return;
     }
@@ -126,7 +129,7 @@
     saving = false;
 
     if (result.ok) {
-      toast = { kind: 'ok', text: t('ui.saved') };
+      toast = { kind: 'ok', key: 'ui.saved' };
       body = '';
       tags = '';
       // Listo para capturar el siguiente prompt sin tocar el ratón.
@@ -169,8 +172,23 @@
 
 <div class="app">
   <header class="app-header">
-    <h1>{t('ui.title')}</h1>
-    <p>{t('ui.subtitle')}</p>
+    <div>
+      <h1>{t('ui.title')}</h1>
+      <p>{t('ui.subtitle')}</p>
+    </div>
+    <div class="language">
+      <label class="field-label" for="app-language">{t('ui.language_label')}</label>
+      <select
+        id="app-language"
+        class="control"
+        value={getLocale()}
+        onchange={(event) => setLocale(event.currentTarget.value as Locale)}
+      >
+        {#each LOCALES as option (option.code)}
+          <option value={option.code} lang={option.code}>{option.name}</option>
+        {/each}
+      </select>
+    </div>
   </header>
 
   <main>
@@ -193,7 +211,7 @@
             onkeydown={onBodyKeydown}
           ></textarea>
           {#if bodyError}
-            <p id="prompt-body-error" class="field-error">{bodyError}</p>
+            <p id="prompt-body-error" class="field-error">{t(bodyError)}</p>
           {/if}
         </div>
 
@@ -215,7 +233,7 @@
               {/each}
             </select>
             {#if categoryError}
-              <p id="prompt-category-error" class="field-error">{categoryError}</p>
+              <p id="prompt-category-error" class="field-error">{t(categoryError)}</p>
             {/if}
           </div>
 
@@ -233,7 +251,7 @@
               oninput={() => (tagsError = null)}
             />
             {#if tagsError}
-              <p id="tags-error" class="field-error">{tagsError}</p>
+              <p id="tags-error" class="field-error">{t(tagsError)}</p>
             {/if}
             <p id="tags-hint" class="field-hint">{t('ui.tags_hint')}</p>
           </div>
@@ -306,7 +324,7 @@
   <div class="toast-region" aria-live="polite">
     {#if toast}
       <div class="toast" data-kind={toast.kind} role={toast.kind === 'error' ? 'alert' : undefined}>
-        <span>{toast.text}</span>
+        <span>{t(toast.key)}</span>
         <button
           type="button"
           class="toast-close"
@@ -325,13 +343,26 @@
   }
 
   .app-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--space-4);
     margin-block-end: var(--space-6);
+  }
+  .language {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+  .language .control {
+    width: auto;
   }
   h1 {
     margin: 0;
     font-size: var(--text-xl);
   }
-  .app-header > p {
+  .app-header p {
     margin: var(--space-1) 0 0;
     color: var(--color-text-muted);
   }

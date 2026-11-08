@@ -5,11 +5,11 @@
  * el resultado de `t()` directamente, así que una clave faltante se traduciría
  * en texto roto en pantalla.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import en from './en.json';
 import es from './es.json';
-import { formatDate, setLocale, t, tc } from './index';
+import { formatDate, getLocale, initLocale, setLocale, t, tc } from './index';
 
 describe('i18n', () => {
   beforeEach(() => {
@@ -93,5 +93,59 @@ describe('i18n', () => {
     for (const code of rustCodes) {
       expect(t(code), `falta la traducción de '${code}'`).not.toBe(code);
     }
+  });
+
+  describe('preferencia de idioma', () => {
+    let store: Map<string, string>;
+
+    beforeEach(() => {
+      store = new Map();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value),
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('setLocale recuerda la elección', () => {
+      setLocale('en');
+
+      expect(store.get('promptvault.locale')).toBe('en');
+    });
+
+    it('initLocale restaura el idioma guardado', () => {
+      store.set('promptvault.locale', 'en');
+
+      initLocale();
+
+      expect(getLocale()).toBe('en');
+      expect(t('ui.saved')).toBe(en['ui.saved']);
+    });
+
+    it('initLocale ignora valores que no son un idioma soportado', () => {
+      store.set('promptvault.locale', 'fr');
+
+      initLocale();
+
+      expect(getLocale()).toBe('es');
+    });
+
+    it('un almacenamiento bloqueado no rompe el cambio de idioma', () => {
+      vi.stubGlobal('localStorage', {
+        getItem: () => {
+          throw new Error('bloqueado');
+        },
+        setItem: () => {
+          throw new Error('bloqueado');
+        },
+      });
+
+      expect(() => initLocale()).not.toThrow();
+      setLocale('en');
+      expect(getLocale()).toBe('en');
+    });
   });
 });

@@ -4,24 +4,60 @@
  */
 import es from './es.json';
 import en from './en.json';
+import { locale } from './locale.svelte';
 
 const catalogs: Record<Locale, Record<string, string>> = { es, en };
 
 export type Locale = 'es' | 'en';
 
-let locale: Locale = 'es';
+/** Idiomas disponibles con su nombre en el propio idioma (endónimo). */
+export const LOCALES: readonly { code: Locale; name: string }[] = [
+  { code: 'es', name: 'Español' },
+  { code: 'en', name: 'English' },
+];
 
+/** Clave de la preferencia de idioma: dato local del dispositivo (RNF-02). */
+const STORAGE_KEY = 'promptvault.locale';
+
+function isLocale(value: unknown): value is Locale {
+  return LOCALES.some((entry) => entry.code === value);
+}
+
+/**
+ * Cambia el idioma de la UI en caliente: todo `t()` en pantalla se repinta.
+ * También sincroniza `<html lang>` (lectores de pantalla, separación silábica)
+ * y recuerda la elección en el dispositivo.
+ */
 export function setLocale(next: Locale): void {
-  locale = next;
+  locale.current = next;
+  if (typeof document !== 'undefined') {
+    document.documentElement.lang = next;
+  }
+  try {
+    globalThis.localStorage?.setItem(STORAGE_KEY, next);
+  } catch {
+    // Almacenamiento bloqueado o lleno: la preferencia no persiste, la UI sí cambia.
+  }
 }
 
 export function getLocale(): Locale {
-  return locale;
+  return locale.current;
+}
+
+/** Restaura el idioma guardado; si no hay uno válido, se queda en español. */
+export function initLocale(): void {
+  let stored: unknown = null;
+  try {
+    stored = globalThis.localStorage?.getItem(STORAGE_KEY) ?? null;
+  } catch {
+    stored = null;
+  }
+  setLocale(isLocale(stored) ? stored : locale.current);
 }
 
 /** Traduce una clave. Si no existe, devuelve la clave (legible y rastreable). */
 export function t(key: string, vars?: Record<string, string | number>): string {
-  const catalog = catalogs[locale];
+  const catalog = catalogs[locale.current];
   const fallback = catalogs.en;
   const template = catalog[key] ?? fallback[key] ?? key;
   if (!vars) return template;
@@ -50,10 +86,11 @@ const dateFormatters = new Map<Locale, Intl.DateTimeFormat>();
 export function formatDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return iso;
-  let formatter = dateFormatters.get(locale);
+  const current = locale.current;
+  let formatter = dateFormatters.get(current);
   if (!formatter) {
-    formatter = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' });
-    dateFormatters.set(locale, formatter);
+    formatter = new Intl.DateTimeFormat(current, { dateStyle: 'medium' });
+    dateFormatters.set(current, formatter);
   }
   return formatter.format(date);
 }
