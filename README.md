@@ -22,6 +22,16 @@ prompts sin depender de la nube. Privacidad por diseño (RNF-02): nada sale del 
 - **Rust** (stable) con MSVC toolchain
 - **WebView2 Runtime** (preinstalado en Windows 10/11)
 
+### Linux (CI o desarrollo)
+
+`cargo test`/`clippy` compilan Tauri, que enlaza GTK y WebKitGTK del sistema. En
+Debian/Ubuntu:
+
+```bash
+sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+  libayatana-appindicator3-dev libsoup-3.0-dev pkg-config build-essential
+```
+
 ### Android (secundario)
 
 > ⚠️ El SDK de Android **no es necesario** para desarrollar en Windows. Se requiere solo
@@ -57,6 +67,7 @@ pnpm tauri build             # instalador de Windows
 pnpm check                   # typecheck del frontend
 pnpm lint                    # ESLint + clippy
 pnpm test                    # tests del frontend y de Rust
+                             # (componentes: jsdom vía `// @vitest-environment jsdom`)
 pnpm run gen:bindings        # regenera src/lib/api/bindings.ts
 ```
 
@@ -66,6 +77,8 @@ pnpm run gen:bindings        # regenera src/lib/api/bindings.ts
 src/            # Frontend Svelte 5
   lib/api/      # única frontera con invoke(); bindings.ts es GENERADO
   lib/stores/   # estado con Runes ($state/$derived/$effect)
+  lib/i18n/     # catálogos ES/EN; idioma reactivo (locale.svelte.ts)
+  app.css       # design tokens (color claro/oscuro, espaciado, tipografía)
 src-tauri/      # Núcleo Rust
   migrations/   # SQL versionado, apénd-only e inmutable
 docs/decisions/ # ADRs (D-07…D-21, D-33…D-36; ver README del directorio)

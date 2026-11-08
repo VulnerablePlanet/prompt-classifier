@@ -2,3 +2,8 @@ cognitive-complexity-threshold = 20
 too-many-arguments-threshold = 5
 type-complexity-threshold = 250
 enum-variant-size-threshold = 200
+
+# `doc_markdown` (activado en lib.rs) trata "SQLite" como identificador y
+# exigiría backticks en cada mención del motor. Es un nombre propio, no
+# código: se declara válido. ".." conserva la lista por defecto de clippy.
+doc-valid-idents = ["SQLite", ".."]
