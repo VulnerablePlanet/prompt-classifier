@@ -1,10 +1,13 @@
 import { defineConfig } from 'vitest/config';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { svelteTesting } from '@testing-library/svelte/vite';
 import { fileURLToPath, URL } from 'node:url';
 
 // Tauri exige puerto fijo en dev y un dist predecible en build.
 export default defineConfig({
-  plugins: [svelte()],
+  // `svelteTesting` solo actúa bajo Vitest: resuelve el Svelte de navegador
+  // (no el de SSR) y limpia el DOM entre tests de componentes.
+  plugins: [svelte(), svelteTesting()],
   clearScreen: false,
 
   // Alias `$lib` para toda la app (D-18: el cliente IPC es la unica salida).
@@ -30,9 +33,9 @@ export default defineConfig({
     sourcemap: !!process.env['TAURI_ENV_DEBUG'],
   },
 
-  // Tests del frontend (D-19/validación). `environment: node` porque la lógica
-  // bajo prueba es pura (i18n, cliente IPC); los stores con runes y los
-  // componentes se prueban vía reglas de tipo y ESLint, no con un DOM.
+  // Tests del frontend (D-19/validación). `environment: node` por defecto: la
+  // lógica pura (i18n, cliente IPC, stores) no necesita DOM. Los tests de
+  // componentes piden jsdom con `// @vitest-environment jsdom` en el archivo.
   test: {
     environment: 'node',
     include: ['src/**/*.{test,spec}.ts'],
