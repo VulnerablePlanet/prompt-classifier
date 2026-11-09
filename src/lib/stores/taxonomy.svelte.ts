@@ -7,12 +7,43 @@
 import { api } from '$lib/api/client';
 import type { CategoryDto, TagDto } from '$lib/api/bindings';
 
+/** Separador visual de la jerarquía en las etiquetas de categoría. */
+const BREADCRUMB_SEPARATOR = ' › ';
+
+/**
+ * Traduce el camino materializado de cada categoría (`/1/3/`, D-10) a una
+ * etiqueta legible con los NOMBRES de sus ancestros (`Desarrollo › Rust`).
+ *
+ * El `path` está hecho de ids: mostrarlo tal cual exponía identificadores
+ * internos al usuario. Si un ancestro no está en la lista (árbol parcial), su
+ * segmento se omite en vez de mostrar el id crudo.
+ */
+export function buildCategoryLabels(categories: CategoryDto[]): Readonly<Record<string, string>> {
+  const names: Record<string, string | undefined> = Object.fromEntries(
+    categories.map((category) => [category.id, category.name]),
+  );
+  const labels: Record<string, string> = {};
+  for (const category of categories) {
+    const ancestors = category.path
+      .split('/')
+      .filter((segment) => segment.length > 0 && segment !== category.id)
+      .map((id) => names[id])
+      .filter((name): name is string => name !== undefined);
+    labels[category.id] = [...ancestors, category.name].join(BREADCRUMB_SEPARATOR);
+  }
+  return labels;
+}
+
 export function createTaxonomyStore() {
   let categories = $state<CategoryDto[]>([]);
   let tags = $state<TagDto[]>([]);
   let status = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
   let errorCode = $state<string | null>(null);
   let loaded = $state(false);
+  const labels = $derived(buildCategoryLabels(categories));
+
+  /** Carga en vuelo: llamadas concurrentes a `load()` comparten la misma. */
+  let pending: Promise<void> | null = null;
 
   /**
    * `true` tras `dispose()`. `load()` corre en paralelo con dos llamadas IPC y
@@ -22,10 +53,17 @@ export function createTaxonomyStore() {
   let disposed = false;
 
   /** Carga categorías y tags si todavía no se hizo. Idempotente. */
-  async function load(): Promise<void> {
+  function load(): Promise<void> {
     if (loaded || disposed) {
-      return;
+      return Promise.resolve();
     }
+    pending ??= fetchAll().finally(() => {
+      pending = null;
+    });
+    return pending;
+  }
+
+  async function fetchAll(): Promise<void> {
     status = 'loading';
     errorCode = null;
 
@@ -56,6 +94,9 @@ export function createTaxonomyStore() {
 
   /** Fuerza una recarga (p. ej. después de crear una categoría). */
   async function reload(): Promise<void> {
+    // Si hay una carga en vuelo, puede traer datos anteriores al cambio que
+    // motiva la recarga: se espera a que termine y se pide de nuevo.
+    if (pending) await pending;
     loaded = false;
     await load();
   }
@@ -81,6 +122,10 @@ export function createTaxonomyStore() {
     /** Categorías raíz únicamente (las hijas se anidan por `parentId`). */
     get roots(): CategoryDto[] {
       return categories.filter((category) => category.parentId === null);
+    },
+    /** Etiqueta legible con la jerarquía completa (`Padre › Hija`), por id. */
+    get labels(): Readonly<Record<string, string>> {
+      return labels;
     },
     /** Nombres de tags para el autocompletado del formulario. */
     get tagNames(): string[] {

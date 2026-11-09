@@ -5,11 +5,11 @@
  * el resultado de `t()` directamente, así que una clave faltante se traduciría
  * en texto roto en pantalla.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import en from './en.json';
 import es from './es.json';
-import { setLocale, t } from './index';
+import { formatDate, getLocale, initLocale, setLocale, t, tc } from './index';
 
 describe('i18n', () => {
   beforeEach(() => {
@@ -33,6 +33,31 @@ describe('i18n', () => {
 
   it('sustituye por cadena vacía una variable no informada', () => {
     expect(t('ui.results_many', {})).toBe(' resultados');
+  });
+
+  it('elige la forma singular o plural según el contador', () => {
+    expect(tc('ui.results', 1)).toBe('1 resultado');
+    expect(tc('ui.results', 0)).toBe('0 resultados');
+    expect(tc('ui.results', 7)).toBe('7 resultados');
+    // Los contadores llegan como texto desde la frontera IPC (D-07).
+    expect(tc('ui.uses', '1')).toBe('1 uso');
+    expect(tc('ui.uses', '12')).toBe('12 usos');
+  });
+
+  it('formatea fechas en el idioma de la app, no en el del sistema', () => {
+    const iso = '2026-10-02T12:00:00Z';
+    expect(formatDate(iso)).toBe(
+      new Intl.DateTimeFormat('es', { dateStyle: 'medium' }).format(new Date(iso)),
+    );
+
+    setLocale('en');
+    expect(formatDate(iso)).toBe(
+      new Intl.DateTimeFormat('en', { dateStyle: 'medium' }).format(new Date(iso)),
+    );
+  });
+
+  it('devuelve la entrada intacta si la fecha no es válida', () => {
+    expect(formatDate('no-es-fecha')).toBe('no-es-fecha');
   });
 
   it('mantiene ES y EN en paridad de claves', () => {
@@ -68,5 +93,59 @@ describe('i18n', () => {
     for (const code of rustCodes) {
       expect(t(code), `falta la traducción de '${code}'`).not.toBe(code);
     }
+  });
+
+  describe('preferencia de idioma', () => {
+    let store: Map<string, string>;
+
+    beforeEach(() => {
+      store = new Map();
+      vi.stubGlobal('localStorage', {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => store.set(key, value),
+      });
+    });
+
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('setLocale recuerda la elección', () => {
+      setLocale('en');
+
+      expect(store.get('promptvault.locale')).toBe('en');
+    });
+
+    it('initLocale restaura el idioma guardado', () => {
+      store.set('promptvault.locale', 'en');
+
+      initLocale();
+
+      expect(getLocale()).toBe('en');
+      expect(t('ui.saved')).toBe(en['ui.saved']);
+    });
+
+    it('initLocale ignora valores que no son un idioma soportado', () => {
+      store.set('promptvault.locale', 'fr');
+
+      initLocale();
+
+      expect(getLocale()).toBe('es');
+    });
+
+    it('un almacenamiento bloqueado no rompe el cambio de idioma', () => {
+      vi.stubGlobal('localStorage', {
+        getItem: () => {
+          throw new Error('bloqueado');
+        },
+        setItem: () => {
+          throw new Error('bloqueado');
+        },
+      });
+
+      expect(() => initLocale()).not.toThrow();
+      setLocale('en');
+      expect(getLocale()).toBe('en');
+    });
   });
 });
