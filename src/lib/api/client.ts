@@ -21,14 +21,25 @@ function normalizeError(error: unknown): AppError {
   return { kind: 'fatal', code: 'unexpected', message: String(error), field: null };
 }
 
-/** Convierte la promesa de Tauri en un Result tipado (D-19). */
+/**
+ * Convierte la promesa de Tauri en un Result tipado (D-19).
+ *
+ * El `typedError` que genera tauri-specta vuelve a LANZAR los rechazos que son
+ * `Error` (IPC caída, `__TAURI_INTERNALS__` ausente…). Sin el `catch`, esa
+ * excepción escapaba del contrato: `save()` dejaba `saving = true` para
+ * siempre y la búsqueda se quedaba en `'loading'`.
+ */
 async function unwrap<T>(
   promise: Promise<{ status: 'ok'; data: T } | { status: 'error'; error: AppError }>,
 ): Promise<Result<T, AppError>> {
-  const outcome = await promise;
-  return outcome.status === 'ok'
-    ? { ok: true, value: outcome.data }
-    : { ok: false, error: normalizeError(outcome.error) };
+  try {
+    const outcome = await promise;
+    return outcome.status === 'ok'
+      ? { ok: true, value: outcome.data }
+      : { ok: false, error: normalizeError(outcome.error) };
+  } catch (error) {
+    return { ok: false, error: normalizeError(error) };
+  }
 }
 
 export const api = {

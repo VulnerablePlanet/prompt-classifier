@@ -69,6 +69,17 @@ describe('cliente IPC', () => {
     });
   });
 
+  it('convierte un rechazo de la IPC en Result.error en vez de lanzar', async () => {
+    invoke.mockRejectedValueOnce(new Error('IPC caída'));
+
+    const result = await api.prompt.search({ text: 'x', limit: '50', offset: '0' });
+
+    expect(result).toEqual({
+      ok: false,
+      error: { kind: 'fatal', code: 'unexpected', message: 'Error: IPC caída', field: null },
+    });
+  });
+
   it('reenvía la entrada al comando Rust sin transformarla', async () => {
     invoke.mockResolvedValueOnce({ status: 'ok', data: { id: '1' } });
     const input = promptInput();
