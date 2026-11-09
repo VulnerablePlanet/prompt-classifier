@@ -276,3 +276,33 @@ async fn create_prompt_counts_deduplicated_tags_against_the_limit() {
         .await
         .expect("la lista deduplicada respeta el límite");
 }
+
+/// `tag.name` es UNIQUE en todos los estados. Un tag en papelera con el mismo
+/// nombre hacía chocar el INSERT y el prompt no se podía guardar nunca; ahora
+/// usarlo de nuevo lo devuelve al vocabulario activo.
+#[tokio::test]
+async fn reusar_un_tag_en_papelera_lo_reactiva() {
+    let (writer, _dir) = writer().await;
+    let pool = writer.db().pool();
+
+    writer
+        .create(input("primero", &["Archivado"], None))
+        .await
+        .expect("crear con el tag");
+    sqlx::query("UPDATE tag SET status = 'trashed' WHERE name = 'Archivado'")
+        .execute(pool)
+        .await
+        .expect("mandar el tag a la papelera");
+
+    writer
+        .create(input("segundo", &["archivado"], None))
+        .await
+        .expect("reusar el nombre de un tag en papelera no debe fallar");
+
+    let (filas, status, usos): (i64, String, i64) =
+        sqlx::query_as("SELECT COUNT(*), MAX(status), MAX(usage_count) FROM tag")
+            .fetch_one(pool)
+            .await
+            .expect("leer tag");
+    assert_eq!((filas, status.as_str(), usos), (1, "active", 2));
+}

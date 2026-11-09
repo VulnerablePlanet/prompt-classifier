@@ -24,6 +24,11 @@ impl TagRepo for SqliteTagRepo {
 
         let pedidos: Vec<&str> = names.iter().map(String::as_str).collect();
 
+        // `tag.name` es UNIQUE en TODOS los estados: un tag en papelera con el
+        // mismo nombre haría chocar el INSERT de abajo y el guardado fallaría
+        // siempre. Usarlo de nuevo lo devuelve al vocabulario activo.
+        reactivate_trashed(transaction, &pedidos, now).await?;
+
         // Una sola lectura para TODOS los nombres (D-34, mismo criterio que
         // `bump_usage`): antes era un SELECT por tag, hasta 32 round-trips
         // dentro de la transacción de guardado.
@@ -153,6 +158,29 @@ async fn select_by_names(
         .into_iter()
         .map(|(id, name, slug)| (clave(&name), (id, name, slug)))
         .collect())
+}
+
+/// Devuelve a `active` los tags en papelera que casen con `names` (RN-09).
+async fn reactivate_trashed(
+    transaction: &mut Transaction<'_, Sqlite>,
+    names: &[&str],
+    now: &str,
+) -> Result<(), StorageError> {
+    let placeholders = std::iter::repeat("?")
+        .take(names.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "UPDATE tag SET status = 'active', updated_at = ?
+         WHERE status = 'trashed' AND name IN ({placeholders})"
+    );
+
+    let mut query = sqlx::query(&sql).bind(now);
+    for name in names {
+        query = query.bind(*name);
+    }
+    query.execute(&mut **transaction).await?;
+    Ok(())
 }
 
 /// Inserta todas las filas nuevas en UNA sentencia multi-fila.
