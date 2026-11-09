@@ -35,7 +35,9 @@ async fn create_root_and_child_builds_materialized_path() {
         .await
         .expect("crear raíz");
 
-    assert_eq!(root.path, "/", "la raíz tiene path '/'");
+    // D-10: la raíz también lleva su id; si no, los hijos de raíces distintas
+    // serían indistinguibles.
+    assert_eq!(root.path, format!("/{}/", root.id.0));
     assert!(root.parent_id.is_none());
 
     let child = service
@@ -46,8 +48,8 @@ async fn create_root_and_child_builds_materialized_path() {
         .await
         .expect("crear hija");
 
-    // El camino materializado incluye el id de la hija (D-10).
-    assert_eq!(child.path, format!("/{}/", child.id.0));
+    // El camino materializado incluye el de la raíz y el id de la hija (D-10).
+    assert_eq!(child.path, format!("/{}/{}/", root.id.0, child.id.0));
     assert_eq!(child.parent_id.unwrap().0, root.id.0);
 }
 
@@ -136,4 +138,68 @@ async fn create_with_missing_parent_is_rejected() {
     assert!(outcome.is_err());
     let error = outcome.expect_err("error de no encontrado");
     assert_eq!(error.code, "category.parent.not_found");
+}
+
+/// Dos raíces son "hermanas" (RN-10) aunque `parent_id` sea NULL. Antes solo
+/// lo comprobaba el servicio (leer y luego insertar, sin lock): dos altas
+/// simultáneas pasaban ambas el chequeo. Ahora la tx es `BEGIN IMMEDIATE` y
+/// la base tiene además un índice único parcial para las raíces.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn raices_duplicadas_concurrentes_crean_una_sola() {
+    let (service, _dir) = service().await;
+    let service = Arc::new(service);
+
+    let tareas: Vec<_> = (0..8)
+        .map(|indice| {
+            let service = Arc::clone(&service);
+            tokio::spawn(async move {
+                service
+                    .create(CreateCategoryInput {
+                        // Alterna capitalización: NOCASE las iguala.
+                        name: if indice % 2 == 0 { "Ideas" } else { "IDEAS" }.to_string(),
+                        parent_id: None,
+                    })
+                    .await
+            })
+        })
+        .collect();
+
+    let mut creadas = 0;
+    for tarea in tareas {
+        match tarea.await.expect("la tarea no debe abortar") {
+            Ok(_) => creadas += 1,
+            Err(error) => assert_eq!(error.code, "category.duplicate", "{error:?}"),
+        }
+    }
+    assert_eq!(creadas, 1, "solo una de las altas simultáneas puede ganar");
+}
+
+/// Con varias raíces, `list()` (ordenado por `path`) debe dejar cada subárbol
+/// junto a su raíz. Con raíces en `/` salían todas las raíces primero y los
+/// hijos después, sin forma de saber de cuál colgaban.
+#[tokio::test]
+async fn list_agrupa_cada_subarbol_bajo_su_raiz() {
+    let (service, _dir) = service().await;
+
+    let mut ids = Vec::new();
+    for (nombre, padre) in [("A", None), ("B", None), ("A1", Some(0)), ("B1", Some(1))] {
+        let creada = service
+            .create(CreateCategoryInput {
+                name: nombre.to_string(),
+                parent_id: padre
+                    .map(|indice: usize| IdString(ids.get(indice).cloned().expect("padre"))),
+            })
+            .await
+            .expect("crear categoría");
+        ids.push(creada.id.0);
+    }
+
+    let nombres: Vec<String> = service
+        .list()
+        .await
+        .expect("listar")
+        .into_iter()
+        .map(|categoria| categoria.name)
+        .collect();
+    assert_eq!(nombres, ["A", "A1", "B", "B1"]);
 }

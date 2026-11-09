@@ -34,8 +34,9 @@ pub fn validate_category_name(name: &str) -> Result<(), CategoryDomainError> {
 /// barras a ambos lados** (`"/3/7/"`), de modo que concatenar el id de la hija
 /// y cerrar produce la forma canónica `"/3/7/21/"`.
 ///
-/// La raíz del árbol tiene `parent_path` = `"/"`, por lo que su hija directa
-/// queda `"/21/"`.
+/// Una raíz se calcula con `parent_path` = `"/"`, de modo que su propio path
+/// queda `"/21/"` y el de sus hijas `"/21/34/"`: toda categoría, raíces
+/// incluidas, lleva su id en el path.
 #[must_use]
 pub fn child_path(parent_path: &str, child_id: i64) -> String {
     format!("{parent_path}{child_id}/")

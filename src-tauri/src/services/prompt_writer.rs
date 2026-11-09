@@ -80,20 +80,24 @@ impl PromptWriter {
         let wanted_tags = normalize_tag_names(&input.tags)?;
 
         // 3) UNA transacción para todo (D-14). Si algo falla, no hay estado parcial.
-        let mut transaction = self.db.pool().begin().await?;
+        //    `BEGIN IMMEDIATE`: la tx lee (categoría, tags) antes de escribir;
+        //    diferida, fallaría con BUSY_SNAPSHOT ante un guardado concurrente.
+        let mut transaction = self.db.begin_write().await?;
 
         let uuid = uuid::Uuid::now_v7().to_string();
         let now = self.clock.now_iso();
 
-        // La categoría se valida acá adentro para que el fallo aborte la tx.
-        let category_id = match input.category_id.as_ref() {
+        // La categoría se valida acá adentro para que el fallo aborte la tx. La
+        // misma lectura trae el nombre que se indexa en FTS más abajo.
+        let category = match input.category_id.as_ref() {
             Some(raw) => {
                 let parsed = parse_optional_id(raw, "categoryId")?;
-                ensure_category_exists(&self.categories, &mut transaction, parsed).await?;
-                Some(parsed)
+                let name = load_category_name(&self.categories, &mut transaction, parsed).await?;
+                Some((parsed, name))
             }
             None => None,
         };
+        let category_id = category.as_ref().map(|(id, _)| *id);
 
         let prompt_id = self
             .prompts
@@ -141,17 +145,6 @@ impl PromptWriter {
             .collect::<Vec<_>>()
             .join(", ");
 
-        // El nombre de la categoría se indexa para que filtrar por categoría
-        // también encuentre prompts por su nombre textual.
-        let category_name = match category_id {
-            Some(id) => self
-                .categories
-                .find_by_id(&mut transaction, id)
-                .await?
-                .map(|row| row.name),
-            None => None,
-        };
-
         self.fts
             .index_new_prompt(
                 &mut transaction,
@@ -160,7 +153,9 @@ impl PromptWriter {
                     title: &title,
                     body: &body,
                     tags: &tags_csv,
-                    category: category_name.as_deref().unwrap_or_default(),
+                    // El nombre de la categoría se indexa para que la búsqueda
+                    // también encuentre prompts por su categoría.
+                    category: category.as_ref().map_or("", |(_, name)| name.as_str()),
                 },
             )
             .await?;
@@ -253,23 +248,26 @@ fn parse_optional_id(raw: &crate::dto::IdString, field: &'static str) -> Result<
     })
 }
 
-/// Verifica que la categoría asignada existe. Aborta la transacción si no.
+/// Lee el nombre de la categoría asignada, verificando de paso que existe.
+/// Una sola consulta sirve a la validación y a la indexación FTS.
 ///
 /// # Errors
 /// [`AppError`] `not_found` si la categoría no existe.
-async fn ensure_category_exists(
+async fn load_category_name(
     categories: &Arc<dyn CategoryRepo>,
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     category_id: i64,
-) -> Result<(), AppError> {
-    let found = categories.find_by_id(transaction, category_id).await?;
-    if found.is_none() {
-        return Err(AppError::not_found(
-            "category.not_found",
-            format!("la categoría {category_id} no existe"),
-        ));
-    }
-    Ok(())
+) -> Result<String, AppError> {
+    categories
+        .find_by_id(transaction, category_id)
+        .await?
+        .map(|category| category.name)
+        .ok_or_else(|| {
+            AppError::not_found(
+                "category.not_found",
+                format!("la categoría {category_id} no existe"),
+            )
+        })
 }
 
 /// Escribe las filas de `prompt_tag` y actualiza `usage_count` (D-34).

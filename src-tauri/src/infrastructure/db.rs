@@ -33,6 +33,21 @@ impl Database {
         &self.pool
     }
 
+    /// Abre una transacción de escritura con `BEGIN IMMEDIATE`.
+    ///
+    /// Una transacción diferida (`pool.begin()`) que primero lee y después
+    /// escribe falla al instante con `SQLITE_BUSY_SNAPSHOT` en WAL si otro
+    /// escritor confirmó entretanto: `busy_timeout` no aplica a ese caso. Tomar
+    /// el lock de escritura al inicio hace que los escritores esperen su turno.
+    ///
+    /// # Errors
+    /// [`sqlx::Error`] si no hay conexión o el lock no llega dentro del timeout.
+    pub async fn begin_write(
+        &self,
+    ) -> Result<sqlx::Transaction<'static, sqlx::Sqlite>, sqlx::Error> {
+        self.pool.begin_with("BEGIN IMMEDIATE").await
+    }
+
     /// Abre (o crea) la base en `path` con las PRAGMAs del diseño (RNF-10).
     ///
     /// # Errors

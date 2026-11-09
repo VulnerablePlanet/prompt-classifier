@@ -41,7 +41,9 @@ impl CategoryService {
         let name = input.name.trim();
         validate_category_name(name)?;
 
-        let mut transaction = self.db.pool().begin().await?;
+        // `BEGIN IMMEDIATE`: la comprobación de RN-10 y el INSERT quedan
+        // serializados frente a otros escritores (sin TOCTOU ni BUSY_SNAPSHOT).
+        let mut transaction = self.db.begin_write().await?;
         let now = self.clock.now_iso();
 
         // Resolver y validar el padre antes de escribir nada.
@@ -79,7 +81,8 @@ impl CategoryService {
         let parent_path = parent_path.as_deref();
 
         // El `path` incluye el propio id, que recién existe tras el INSERT.
-        // La raíz del árbol es la única con `path` = "/" (sin su propio id).
+        // D-10: TODA categoría lleva su id, raíces incluidas ('/1/', '/1/3/');
+        // sin él, los hijos de raíces distintas serían indistinguibles.
         let id = self
             .categories
             .create_category(
@@ -96,15 +99,12 @@ impl CategoryService {
             )
             .await?;
 
-        let path = match parent_path {
-            Some(parent_path) => crate::domain::category::child_path(parent_path, id),
-            None => "/".to_string(),
-        };
+        let path = crate::domain::category::child_path(parent_path.unwrap_or("/"), id);
         self.categories
             .update_path(&mut transaction, id, &path, &now)
             .await?;
 
-        // Se lee el registro dentro de la misma tx: no hay zweite transacción
+        // Se lee el registro dentro de la misma tx: no hay segunda transacción
         // y el commit solo ocurre si todo está consistente.
         let record = self
             .categories

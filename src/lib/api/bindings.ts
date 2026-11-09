@@ -72,7 +72,10 @@ export type CategoryDto = {
 	name: string,
 	/**  `None` si es raíz. */
 	parentId: IdString | null,
-	/**  Camino materializado (`/`/`/padre/`), útil para ordenar y mostrar breadcrumbs. */
+	/**
+	 *  Camino materializado de ids, raíz primero y con el propio id al final
+	 *  (`/1/`, `/1/3/`): útil para ordenar y mostrar breadcrumbs.
+	 */
 	path: string,
 	sortOrder: IdString,
 };
