@@ -11,6 +11,7 @@
   "migration.checksum_mismatch": "Las migraciones locales fueron alteradas.",
   "migration.invariant": "El esquema de la base no quedó completo.",
   "migration.fts5": "Esta build no soporta búsqueda de texto completo.",
+  "migration.newer_schema": "La base de datos fue creada por una versión más nueva de PromptVault. Actualiza la app para abrirla.",
   "ui.title": "PromptVault",
   "ui.subtitle": "Clasificador de prompts local-first",
   "ui.body_label": "Prompt",

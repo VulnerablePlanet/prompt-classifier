@@ -3,7 +3,7 @@
 //! Requisitos no negociables (RNF-10):
 //!  1. Apénd-only e inmutables: un archivo publicado jamás se edita.
 //!  2. Checksum por migración (sha256 embebido por build.rs) → detecta alteración.
-//!  3. Backup automático previo (con checkpoint de WAL), retención de los últimos 3.
+//!  3. Backup automático previo (`VACUUM INTO`, consistente), retención de los últimos 3.
 //!  4. Una transacción por migración; fallo → rollback y arranque aborta.
 //!  5. Forward-only: no hay down migrations.
 //!  6. Verificación de invariantes post-migración (tablas + FTS5).
@@ -34,6 +34,8 @@ pub enum MigrationOutcome {
 /// # Errors
 /// - [`AppError`] con código `migration.checksum_mismatch` si una migración ya
 ///   aplicada no coincide con su checksum (archivo alterado).
+/// - [`AppError`] con código `migration.newer_schema` si la base ya está en una
+///   versión que este binario no conoce (downgrade de la app).
 /// - [`AppError`] con código `migration.invariant` si faltan tablas o FTS5.
 pub async fn ensure_schema(
     pool: &SqlitePool,
@@ -54,6 +56,19 @@ pub async fn ensure_schema(
     let current: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version")
         .fetch_one(pool)
         .await?;
+
+    // Downgrade: la base la migró una versión más nueva de la app. Seguir
+    // arrancaría sobre un esquema desconocido para este binario.
+    let latest = MIGRATIONS.last().map_or(0, |migration| migration.version);
+    if current > latest {
+        return Err(AppError::fatal(
+            "migration.newer_schema",
+            format!(
+                "la base está en la versión {current} del esquema y esta versión de la app \
+                 solo conoce hasta la {latest}"
+            ),
+        ));
+    }
 
     verify_applied_checksums(pool, current).await?;
 
@@ -79,12 +94,10 @@ pub async fn ensure_schema(
 
     verify_invariants(pool).await?;
 
-    let to = MIGRATIONS
-        .last()
-        .map(|migration| migration.version)
-        .unwrap_or(current);
-
-    Ok(MigrationOutcome::Migrated { from: current, to })
+    Ok(MigrationOutcome::Migrated {
+        from: current,
+        to: latest,
+    })
 }
 
 /// Requisito 2: compara el checksum almacenado vs. el embebido de cada
@@ -119,7 +132,9 @@ async fn apply_migration(
     migration: &MigrationDef,
     clock: &dyn Clock,
 ) -> Result<(), AppError> {
-    let mut transaction = pool.begin().await?;
+    // `BEGIN IMMEDIATE`: si otra instancia de la app migra a la vez, una espera
+    // a la otra en lugar de fallar a mitad de camino.
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     sqlx::raw_sql(migration.sql)
         .execute(&mut *transaction)
@@ -140,17 +155,16 @@ async fn apply_migration(
     Ok(())
 }
 
-/// Requisito 3: checkpoint del WAL y copia del archivo, conservando 3 copias.
+/// Requisito 3: copia consistente de la base, conservando 3 copias.
+///
+/// `VACUUM INTO` la hace el propio SQLite desde una transacción de lectura:
+/// incluye lo que siga en el `-wal` y no depende de que nadie escriba mientras
+/// se copia el archivo (lo que sí exigía `std::fs::copy`).
 async fn backup_database(
     pool: &SqlitePool,
     db_path: &Path,
     clock: &dyn Clock,
 ) -> Result<(), AppError> {
-    // Pasa el contenido del -wal al archivo principal para una copia consistente.
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-        .execute(pool)
-        .await?;
-
     let backup_dir = db_path
         .parent()
         .ok_or_else(|| AppError::fatal("migration.path", "la base no tiene directorio padre"))?
@@ -158,8 +172,16 @@ async fn backup_database(
     std::fs::create_dir_all(&backup_dir)?;
 
     let stamp = clock.now_iso().replace([':', '.'], "-");
-    let backup_name = format!("pre-migrate-{stamp}.db");
-    std::fs::copy(db_path, backup_dir.join(backup_name))?;
+    let backup_path = backup_dir.join(format!("pre-migrate-{stamp}.db"));
+    let target = backup_path
+        .to_str()
+        .ok_or_else(|| AppError::fatal("migration.path", "la ruta del backup no es UTF-8"))?
+        .to_owned();
+
+    sqlx::query("VACUUM INTO ?1")
+        .bind(target)
+        .execute(pool)
+        .await?;
 
     retain_last_n(&backup_dir, BACKUP_RETENTION);
     Ok(())
