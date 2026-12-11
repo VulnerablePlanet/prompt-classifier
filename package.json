@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.20.0",
   "description": "Clasificador de prompts de IA local-first (Tauri 2 + Svelte 5 + Rust)",
   "scripts": {
     "dev": "vite",
@@ -17,7 +18,7 @@
     "test": "pnpm run test:rs && pnpm run test:fe",
     "test:fe": "vitest run",
     "test:rs": "cd src-tauri && cargo test",
-    "gen:bindings": "cd src-tauri && cargo build --release && PROMPTVAULT_EXPORT_BINDINGS=1 cargo run --release --quiet",
+    "gen:bindings": "cd src-tauri && PROMPTVAULT_EXPORT_BINDINGS=1 cargo run --quiet",
     "test:bindings": "pnpm run gen:bindings && git diff --exit-code src/lib/api/bindings.ts || (echo 'bindings.ts desactualizado: ejecuta pnpm run gen:bindings' && exit 1)"
   },
   "lint-staged": {
