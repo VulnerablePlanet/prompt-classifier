@@ -246,6 +246,14 @@ pub fn restore_latest_backup(db_path: &Path) -> Result<bool, AppError> {
         return Ok(false);
     };
 
+    // Copiar primero a un archivo temporal y renombrar atómicamente garantiza
+    // un inodo nuevo en POSIX: si un hilo worker de sqlx recién cerrado aún
+    // hace checkpoint de un fd antiguo, no corrompe el archivo restaurado.
+    let mut temp_name = db_path.as_os_str().to_os_string();
+    temp_name.push(".restoring");
+    let temp_path = std::path::PathBuf::from(temp_name);
+    retry_on_sharing_violation(|| std::fs::copy(&backup_path, &temp_path).map(|_| ()))?;
+
     // Quitar `-wal` y `-shm` previos evita que SQLite aplique páginas corruptas
     // sobre el respaldo recién copiado. En Windows los hilos worker de sqlx
     // pueden tardar unos milisegundos en soltar el descriptor tras `close()`.
@@ -260,7 +268,7 @@ pub fn restore_latest_backup(db_path: &Path) -> Result<bool, AppError> {
         }
     }
 
-    retry_on_sharing_violation(|| std::fs::copy(&backup_path, db_path).map(|_| ()))?;
+    retry_on_sharing_violation(|| std::fs::rename(&temp_path, db_path))?;
     tracing::info!(backup = %backup_path.display(), "base restaurada desde respaldo");
     Ok(true)
 }
