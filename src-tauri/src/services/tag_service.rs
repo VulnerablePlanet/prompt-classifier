@@ -12,6 +12,7 @@ use crate::repositories::sqlite::SqliteTagRepo;
 use crate::repositories::TagRepo;
 
 /// Lector del vocabulario de tags.
+#[derive(Clone)]
 pub struct TagService {
     db: Database,
     tags: Arc<dyn TagRepo>,

@@ -16,8 +16,21 @@ const { invoke } = vi.hoisted(() => ({
 
 vi.mock('./bindings', () => ({
   commands: {
+    appStatus: () => invoke('appStatus'),
+    appRestoreBackup: () => invoke('appRestoreBackup'),
+    vaultExport: () => invoke('vaultExport'),
+    vaultImport: (...args: unknown[]) => invoke('vaultImport', ...args),
     promptCreate: (...args: unknown[]) => invoke('promptCreate', ...args),
     promptSearch: (...args: unknown[]) => invoke('promptSearch', ...args),
+    promptList: (...args: unknown[]) => invoke('promptList', ...args),
+    promptGet: (...args: unknown[]) => invoke('promptGet', ...args),
+    promptUpdate: (...args: unknown[]) => invoke('promptUpdate', ...args),
+    promptRestoreVersion: (...args: unknown[]) => invoke('promptRestoreVersion', ...args),
+    promptToggleFavorite: (...args: unknown[]) => invoke('promptToggleFavorite', ...args),
+    promptTrash: (...args: unknown[]) => invoke('promptTrash', ...args),
+    promptRestore: (...args: unknown[]) => invoke('promptRestore', ...args),
+    promptDeletePermanently: (...args: unknown[]) => invoke('promptDeletePermanently', ...args),
+    promptRecordUsage: (...args: unknown[]) => invoke('promptRecordUsage', ...args),
     categoryCreate: (...args: unknown[]) => invoke('categoryCreate', ...args),
     categoryList: () => invoke('categoryList'),
     tagList: () => invoke('tagList'),

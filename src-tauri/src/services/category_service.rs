@@ -13,6 +13,7 @@ use crate::repositories::sqlite::SqliteCategoryRepo;
 use crate::repositories::{CategoryRepo, NewCategoryRecord};
 
 /// Writer + reader del árbol de categorías.
+#[derive(Clone)]
 pub struct CategoryService {
     db: Database,
     clock: Arc<dyn Clock>,

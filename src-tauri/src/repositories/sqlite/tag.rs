@@ -94,6 +94,84 @@ impl TagRepo for SqliteTagRepo {
         Ok(())
     }
 
+    async fn attach_tags(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        tag_ids: &[i64],
+        now: &str,
+    ) -> Result<(), StorageError> {
+        if tag_ids.is_empty() {
+            return Ok(());
+        }
+
+        let filas = std::iter::repeat("(?, ?, ?)")
+            .take(tag_ids.len())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let sql = format!(
+            "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
+             VALUES {filas}
+             ON CONFLICT (prompt_id, tag_id) DO NOTHING"
+        );
+
+        let mut query = sqlx::query(&sql);
+        for tag_id in tag_ids {
+            query = query.bind(prompt_id).bind(tag_id).bind(now);
+        }
+        query.execute(&mut **transaction).await?;
+
+        self.bump_usage(transaction, tag_ids).await?;
+        Ok(())
+    }
+
+    async fn replace_prompt_tags(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        new_tag_ids: &[i64],
+        now: &str,
+    ) -> Result<(), StorageError> {
+        let existing: Vec<i64> =
+            sqlx::query_scalar("SELECT tag_id FROM prompt_tag WHERE prompt_id = ?1")
+                .bind(prompt_id)
+                .fetch_all(&mut **transaction)
+                .await?;
+
+        let removed: Vec<i64> = existing
+            .iter()
+            .copied()
+            .filter(|id| !new_tag_ids.contains(id))
+            .collect();
+        let added: Vec<i64> = new_tag_ids
+            .iter()
+            .copied()
+            .filter(|id| !existing.contains(id))
+            .collect();
+
+        if !removed.is_empty() {
+            delete_prompt_tags(transaction, prompt_id, &removed).await?;
+            decrement_usage(transaction, &removed).await?;
+        }
+
+        self.attach_tags(transaction, prompt_id, &added, now)
+            .await?;
+        Ok(())
+    }
+
+    async fn decrement_usage_for_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+    ) -> Result<(), StorageError> {
+        let existing: Vec<i64> =
+            sqlx::query_scalar("SELECT tag_id FROM prompt_tag WHERE prompt_id = ?1")
+                .bind(prompt_id)
+                .fetch_all(&mut **transaction)
+                .await?;
+        decrement_usage(transaction, &existing).await
+    }
+
     async fn list_tags(&self, pool: &sqlx::SqlitePool) -> Result<Vec<TagRecord>, StorageError> {
         let rows = sqlx::query(
             "SELECT id, uuid, name, slug, color, usage_count, status
@@ -225,6 +303,46 @@ async fn insert_tags(
             .bind(&record.created_at);
     }
 
+    query.execute(&mut **transaction).await?;
+    Ok(())
+}
+
+async fn delete_prompt_tags(
+    transaction: &mut Transaction<'_, Sqlite>,
+    prompt_id: i64,
+    tag_ids: &[i64],
+) -> Result<(), StorageError> {
+    let placeholders = std::iter::repeat("?")
+        .take(tag_ids.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!("DELETE FROM prompt_tag WHERE prompt_id = ? AND tag_id IN ({placeholders})");
+    let mut query = sqlx::query(&sql).bind(prompt_id);
+    for id in tag_ids {
+        query = query.bind(id);
+    }
+    query.execute(&mut **transaction).await?;
+    Ok(())
+}
+
+async fn decrement_usage(
+    transaction: &mut Transaction<'_, Sqlite>,
+    tag_ids: &[i64],
+) -> Result<(), StorageError> {
+    if tag_ids.is_empty() {
+        return Ok(());
+    }
+    let placeholders = std::iter::repeat("?")
+        .take(tag_ids.len())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let sql = format!(
+        "UPDATE tag SET usage_count = MAX(usage_count - 1, 0) WHERE id IN ({placeholders})"
+    );
+    let mut query = sqlx::query(&sql);
+    for id in tag_ids {
+        query = query.bind(id);
+    }
     query.execute(&mut **transaction).await?;
     Ok(())
 }

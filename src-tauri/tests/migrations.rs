@@ -165,3 +165,48 @@ async fn el_backup_previo_es_una_base_valida_con_los_datos() {
     assert_eq!(version, 2, "el backup es el estado ANTERIOR a migrar");
     assert_eq!(path, "/");
 }
+
+#[tokio::test]
+async fn detecta_invariante_rota_incluso_sin_migraciones_pendientes() {
+    let (db, db_path, _dir) = base_en_version(i64::MAX).await;
+
+    sqlx::query("DROP TABLE prompt_fts")
+        .execute(db.pool())
+        .await
+        .expect("simular pérdida de tabla FTS");
+
+    let error = migrator::ensure_schema(db.pool(), &db_path, &SystemClock)
+        .await
+        .expect_err("debe detectar la tabla faltante aunque no haya migraciones pendientes");
+    assert_eq!(error.code, "migration.invariant");
+}
+
+#[tokio::test]
+async fn restore_latest_backup_recupera_una_base_corrupta() {
+    let (db, db_path, _dir) = base_en_version(2).await;
+    insertar_categoria(&db, 1, None, "Escritura", "/").await;
+
+    migrator::ensure_schema(db.pool(), &db_path, &SystemClock)
+        .await
+        .expect("migrar y generar backup");
+
+    // Simular corrupción de checksum tras el arranque.
+    sqlx::query("UPDATE schema_version SET checksum = 'roto' WHERE version = 1")
+        .execute(db.pool())
+        .await
+        .expect("alterar checksum");
+    db.pool().close().await;
+    drop(db);
+
+    let restored = migrator::restore_latest_backup(&db_path).expect("restaurar backup");
+    assert!(restored, "debe encontrar y restaurar el backup previo");
+
+    let db_restaurada = Database::open(&db_path).await.expect("reabrir base");
+    let outcome = migrator::ensure_schema(db_restaurada.pool(), &db_path, &SystemClock)
+        .await
+        .expect("re-migrar sobre el respaldo limpio");
+    assert!(matches!(
+        outcome,
+        MigrationOutcome::Migrated { from: 2, .. }
+    ));
+}

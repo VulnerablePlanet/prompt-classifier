@@ -42,7 +42,91 @@ pub struct NewVersionRecord {
     pub body_size: i64,
     pub token_estimate: i64,
     pub change_kind: &'static str,
+    pub editor_note: Option<String>,
     pub created_at: String,
+}
+
+/// Snapshot de fila `prompt` leído dentro de una transacción de escritura.
+#[derive(Debug, Clone)]
+pub struct PromptRowRecord {
+    pub id: i64,
+    pub uuid: String,
+    pub category_id: Option<i64>,
+    pub current_version_number: i64,
+    pub title: String,
+    pub status: String,
+    pub is_favorite: bool,
+    pub use_count: i64,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Versión histórica leída de `prompt_version`.
+#[derive(Debug, Clone)]
+pub struct VersionRecord {
+    pub version_number: i64,
+    pub title: String,
+    pub body: String,
+    pub body_size: i64,
+    pub token_estimate: i64,
+    pub change_kind: String,
+    pub editor_note: Option<String>,
+    pub created_at: String,
+}
+
+/// Detalle completo leído por [`PromptReaderRepo`].
+#[derive(Debug, Clone)]
+pub struct PromptDetailRecord {
+    pub id: i64,
+    pub uuid: String,
+    pub category_id: Option<i64>,
+    pub current_version_number: i64,
+    pub title: String,
+    pub body: String,
+    pub status: String,
+    pub is_favorite: bool,
+    pub use_count: i64,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub tags: Vec<String>,
+    pub versions: Vec<VersionRecord>,
+}
+
+/// Filtros de listado sin búsqueda FTS.
+#[derive(Debug, Clone)]
+pub struct PromptListFilter {
+    pub category_path_prefix: Option<String>,
+    pub favorites_only: bool,
+    pub trashed_only: bool,
+    pub limit: i64,
+    pub offset: i64,
+}
+
+/// Campos mutables al editar o restaurar una versión de un prompt.
+pub struct UpdatePromptRecord<'a> {
+    pub prompt_id: i64,
+    pub title: &'a str,
+    pub preview: &'a str,
+    pub category_id: Option<i64>,
+    pub current_version_number: i64,
+    pub updated_at: &'a str,
+}
+
+/// Cambio de estado (`active` / `trashed`) sobre un prompt existente.
+pub struct PromptStatusUpdate<'a> {
+    pub prompt_id: i64,
+    pub status: &'a str,
+    pub trashed_at: Option<&'a str>,
+    pub updated_at: &'a str,
+}
+
+/// Evento de uso idempotente (RN-12).
+pub struct UsageEventRecord<'a> {
+    pub prompt_id: i64,
+    pub client_event_id: &'a str,
+    pub kind: &'a str,
+    pub occurred_at: &'a str,
 }
 
 /// Escritura de la identidad del prompt (RF-01).
@@ -57,9 +141,94 @@ pub trait PromptWriterRepo: Send + Sync {
         transaction: &mut Transaction<'_, Sqlite>,
         record: &NewPromptRecord,
     ) -> Result<i64, StorageError>;
+
+    /// Lee la fila `prompt` dentro de una transacción de escritura.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la lectura falla.
+    async fn find_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+    ) -> Result<Option<PromptRowRecord>, StorageError>;
+
+    /// Actualiza título, preview, categoría, versión actual y timestamp.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn update_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        record: &UpdatePromptRecord<'_>,
+    ) -> Result<(), StorageError>;
+
+    /// Alterna el indicador de favorito y devuelve el estado resultante.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn toggle_favorite(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        now: &str,
+    ) -> Result<Option<PromptRowRecord>, StorageError>;
+
+    /// Cambia el estado (`active` / `trashed`) del prompt.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn set_status(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        update: &PromptStatusUpdate<'_>,
+    ) -> Result<Option<PromptRowRecord>, StorageError>;
+
+    /// Elimina definitivamente el prompt (cascade sobre versiones, tags y eventos).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la eliminación falla.
+    async fn delete_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+    ) -> Result<bool, StorageError>;
+
+    /// Registra un evento de uso idempotente por `client_event_id` e incrementa `use_count` si aplica.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la escritura falla.
+    async fn record_usage(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        event: &UsageEventRecord<'_>,
+    ) -> Result<Option<PromptRowRecord>, StorageError>;
 }
 
-/// Escritura de la cadena de versiones (RF-06).
+/// Lectura de prompts para listas y vista de detalle (CU-03 / RF-01 / RF-06).
+#[async_trait]
+pub trait PromptReaderRepo: Send + Sync {
+    /// Lista prompts filtrados por estado, favoritos o subárbol de categoría.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_prompts(
+        &self,
+        pool: &SqlitePool,
+        filter: &PromptListFilter,
+    ) -> Result<Vec<SearchHit>, StorageError>;
+
+    /// Obtiene el detalle completo de un prompt con su cuerpo actual, tags y versiones.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn get_prompt_detail(
+        &self,
+        pool: &SqlitePool,
+        prompt_id: i64,
+    ) -> Result<Option<PromptDetailRecord>, StorageError>;
+}
+
+/// Escritura y lectura de la cadena de versiones (RF-06).
 #[async_trait]
 pub trait VersionRepo: Send + Sync {
     /// Inserta una versión. Inmutable: jamás se actualiza ni se borra (RN-04).
@@ -71,6 +240,17 @@ pub trait VersionRepo: Send + Sync {
         transaction: &mut Transaction<'_, Sqlite>,
         record: &NewVersionRecord,
     ) -> Result<(), StorageError>;
+
+    /// Obtiene una versión específica de un prompt.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la lectura falla.
+    async fn find_version(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        version_number: i64,
+    ) -> Result<Option<VersionRecord>, StorageError>;
 }
 
 /// Campos denormalizados que alimentan el índice `FTS5` (D-09).
@@ -94,6 +274,26 @@ pub trait FtsIndex: Send + Sync {
         &self,
         transaction: &mut Transaction<'_, Sqlite>,
         record: FtsRecord<'_>,
+    ) -> Result<(), StorageError>;
+
+    /// Reemplaza la entrada del índice `FTS5` para un prompt editado o restaurado.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn reindex_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        record: FtsRecord<'_>,
+    ) -> Result<(), StorageError>;
+
+    /// Elimina un prompt del índice `FTS5`.
+    ///
+    /// # Errors
+    /// [`StorageError`] si el borrado falla.
+    async fn delete_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
     ) -> Result<(), StorageError>;
 }
 
@@ -187,6 +387,40 @@ pub trait TagRepo: Send + Sync {
         &self,
         transaction: &mut Transaction<'_, Sqlite>,
         tag_ids: &[i64],
+    ) -> Result<(), StorageError>;
+
+    /// Asigna un conjunto de tags a un prompt e incrementa `usage_count` (D-34).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la escritura falla.
+    async fn attach_tags(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        tag_ids: &[i64],
+        now: &str,
+    ) -> Result<(), StorageError>;
+
+    /// Reemplaza los tags de un prompt y ajusta `usage_count` de forma consistente.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la escritura falla.
+    async fn replace_prompt_tags(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        new_tag_ids: &[i64],
+        now: &str,
+    ) -> Result<(), StorageError>;
+
+    /// Decrementa `usage_count` de todos los tags asociados a un prompt antes de borrarlo.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn decrement_usage_for_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
     ) -> Result<(), StorageError>;
 
     /// Lista las tags activas, las más usadas primero (D-34).

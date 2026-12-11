@@ -1,22 +1,24 @@
 /**
- * Tests del store de búsqueda (CU-03).
+ * Tests del store de biblioteca y búsqueda (CU-03 / H-02).
  *
- * El caso central es la carrera: dos búsquedas en vuelo, la lenta de una
- * consulta vieja resolviendo después de la rápida de la nueva. Sin el
- * secuenciador, la vieja pisa los resultados y el usuario ve datos de una
- * búsqueda que ya dejó atrás.
+ * El caso central es la carrera: dos consultas en vuelo, la lenta de una
+ * consulta vieja resolviendo después de la rápida de la nueva.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { SearchHitDto } from '$lib/api/bindings';
 
-const { searchApi } = vi.hoisted(() => ({
+const { searchApi, listApi } = vi.hoisted(() => ({
   searchApi: vi.fn<(query: unknown) => Promise<unknown>>(),
+  listApi: vi.fn<(query: unknown) => Promise<unknown>>(),
 }));
 
 vi.mock('$lib/api/client', () => ({
   api: {
-    prompt: { search: (query: unknown) => searchApi(query) },
+    prompt: {
+      search: (query: unknown) => searchApi(query),
+      list: (query: unknown) => listApi(query),
+    },
     category: { list: vi.fn() },
     tag: { list: vi.fn() },
   },
@@ -26,7 +28,6 @@ const { createSearchStore } = await import('./search.svelte');
 
 type Resultado = { ok: true; value: unknown } | { ok: false; error: unknown };
 
-/** Promesa pendiente con `resolve` manual, para controlar el orden de llegada. */
 function diferido() {
   let resolver!: (valor: Resultado) => void;
   const promesa = new Promise<Resultado>((resolve) => {
@@ -66,6 +67,7 @@ function errorStorage(): Resultado {
 describe('store de búsqueda', () => {
   beforeEach(() => {
     searchApi.mockReset();
+    listApi.mockReset().mockResolvedValue(exito([]));
   });
 
   afterEach(() => {
@@ -77,20 +79,20 @@ describe('store de búsqueda', () => {
     const lenta = diferido();
     const rapida = diferido();
     searchApi.mockReturnValueOnce(lenta.promesa).mockReturnValueOnce(rapida.promesa);
+    store.text = 'rust';
 
     const primera = store.run();
     const segunda = store.run();
 
-    // Llega primero la respuesta de la búsqueda MÁS NUEVA.
     rapida.resolver(exito(['nuevo']));
     await segunda;
 
-    // Y después la de la vieja: no debe pisar nada.
     lenta.resolver(exito(['viejo']));
     await primera;
 
     expect(store.items.map((h) => h.title)).toEqual(['nuevo']);
     expect(store.status).toBe('idle');
+    store.dispose();
   });
 
   it('un error obsoleto no ensucia el estado de la búsqueda vigente', async () => {
@@ -98,6 +100,7 @@ describe('store de búsqueda', () => {
     const lenta = diferido();
     const rapida = diferido();
     searchApi.mockReturnValueOnce(lenta.promesa).mockReturnValueOnce(rapida.promesa);
+    store.text = 'rust';
 
     const primera = store.run();
     const segunda = store.run();
@@ -110,22 +113,26 @@ describe('store de búsqueda', () => {
 
     expect(store.status).toBe('idle');
     expect(store.errorCode).toBeNull();
+    store.dispose();
   });
 
   it('sí propaga el error de la búsqueda vigente', async () => {
     const store = createSearchStore();
     searchApi.mockResolvedValueOnce(errorStorage());
+    store.text = 'rust';
 
     await store.run();
 
     expect(store.status).toBe('error');
     expect(store.errorCode).toBe('storage.error');
+    store.dispose();
   });
 
   it('dispose impide que una búsqueda en vuelo escriba', async () => {
     const store = createSearchStore();
     const pendiente = diferido();
     searchApi.mockReturnValueOnce(pendiente.promesa);
+    store.text = 'rust';
 
     const enVuelo = store.run();
     store.dispose();
@@ -144,8 +151,6 @@ describe('store de búsqueda', () => {
     store.text = 'ru';
     store.text = 'rus';
 
-    // Nada se dispara mientras el usuario sigue escribiendo, pero el store ya
-    // se reporta ocupado para que la UI no anuncie "sin resultados".
     expect(searchApi).not.toHaveBeenCalled();
     expect(store.status).toBe('loading');
 
@@ -167,17 +172,37 @@ describe('store de búsqueda', () => {
     expect(searchApi).not.toHaveBeenCalled();
   });
 
-  it('manda los contadores como texto y la consulta vacía como null', async () => {
+  it('manda los contadores como texto cuando consulta texto FTS5', async () => {
     const store = createSearchStore();
     searchApi.mockResolvedValue(exito([]));
+    store.text = 'rust';
 
     await store.run();
 
     expect(searchApi).toHaveBeenCalledWith({
-      text: null,
+      text: 'rust',
       limit: '50',
       offset: '0',
     });
+    store.dispose();
+  });
+
+  it('lista la biblioteca con filtros cuando no hay texto de búsqueda', async () => {
+    listApi.mockResolvedValue(exito(['uno']));
+    const store = createSearchStore();
+
+    store.categoryId = '3';
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(listApi).toHaveBeenCalledWith({
+      categoryId: '3',
+      favoritesOnly: false,
+      trashedOnly: false,
+      limit: '50',
+      offset: '0',
+    });
+    expect(store.items.map((item) => item.title)).toEqual(['uno']);
   });
 
   describe('paginación', () => {
@@ -186,7 +211,6 @@ describe('store de búsqueda', () => {
       searchApi.mockResolvedValueOnce(exito(['a', 'b'], true));
       store.text = 'rust';
       await store.run();
-      // El usuario sigue escribiendo: una página de "rust" ya no le sirve.
       store.text = 'rust async';
       await store.loadMore();
       expect(searchApi).toHaveBeenCalledTimes(1);
@@ -199,30 +223,35 @@ describe('store de búsqueda', () => {
       searchApi
         .mockResolvedValueOnce(exito(['a', 'b'], true))
         .mockResolvedValueOnce(exito(['b', 'c'], false));
+      store.text = 'rust';
       await store.run();
 
       expect(store.hasMore).toBe(true);
       await store.loadMore();
 
-      expect(searchApi).toHaveBeenLastCalledWith({ text: null, limit: '50', offset: '2' });
+      expect(searchApi).toHaveBeenLastCalledWith({ text: 'rust', limit: '50', offset: '2' });
       expect(store.items.map((h) => h.title)).toEqual(['a', 'b', 'c']);
       expect(store.hasMore).toBe(false);
       expect(store.loadingMore).toBe(false);
+      store.dispose();
     });
 
     it('no pide más páginas si el backend dice que no hay', async () => {
       const store = createSearchStore();
       searchApi.mockResolvedValueOnce(exito(['a'], false));
+      store.text = 'rust';
       await store.run();
 
       await store.loadMore();
 
       expect(searchApi).toHaveBeenCalledTimes(1);
+      store.dispose();
     });
 
     it('un error al paginar conserva lo cargado y se reporta aparte', async () => {
       const store = createSearchStore();
       searchApi.mockResolvedValueOnce(exito(['a'], true)).mockResolvedValueOnce(errorStorage());
+      store.text = 'rust';
       await store.run();
 
       await store.loadMore();
@@ -231,6 +260,7 @@ describe('store de búsqueda', () => {
       expect(store.status).toBe('idle');
       expect(store.moreErrorCode).toBe('storage.error');
       expect(store.hasMore).toBe(true);
+      store.dispose();
     });
 
     it('una búsqueda nueva descarta la página que estaba en vuelo', async () => {
@@ -240,6 +270,7 @@ describe('store de búsqueda', () => {
         .mockResolvedValueOnce(exito(['a'], true))
         .mockReturnValueOnce(pagina.promesa)
         .mockResolvedValueOnce(exito(['nuevo'], false));
+      store.text = 'rust';
       await store.run();
 
       const enVuelo = store.loadMore();
@@ -248,6 +279,7 @@ describe('store de búsqueda', () => {
       await enVuelo;
 
       expect(store.items.map((h) => h.title)).toEqual(['nuevo']);
+      store.dispose();
     });
   });
 });

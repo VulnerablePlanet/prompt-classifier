@@ -5,6 +5,34 @@ import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 /** Commands */
 export const commands = {
 	/**
+	 *  Consulta si la base arrancó correctamente o si requiere recuperación.
+	 * 
+	 *  # Errors
+	 *  No suele fallar; mantiene `Result` por uniformidad del contrato IPC.
+	 */
+	appStatus: () => typedError<AppStatusDto, AppError>(__TAURI_INVOKE("app_status")),
+	/**
+	 *  Restaura el respaldo automático más reciente tras un fallo de arranque.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `not_found` si no hay respaldo o `storage` si la restauración falla.
+	 */
+	appRestoreBackup: () => typedError<AppStatusDto, AppError>(__TAURI_INVOKE("app_restore_backup")),
+	/**
+	 *  Exporta la bóveda completa (categorías, prompts, versiones y tags) a JSON.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `storage` si la lectura falla.
+	 */
+	vaultExport: () => typedError<VaultExportDto, AppError>(__TAURI_INVOKE("vault_export")),
+	/**
+	 *  Importa un respaldo JSON de forma transaccional e idempotente por `uuid`.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation` o `storage` si el respaldo es inválido.
+	 */
+	vaultImport: (payload: VaultExportDto) => typedError<VaultImportSummaryDto, AppError>(__TAURI_INVOKE("vault_import", { payload })),
+	/**
 	 *  Guarda un prompt nuevo: crea su versión 1, la denormalización y el índice
 	 *  FTS en una sola transacción.
 	 * 
@@ -20,6 +48,69 @@ export const commands = {
 	 *  [`AppError`] con `kind` `storage` si la consulta falla.
 	 */
 	promptSearch: (query: SearchQuery) => typedError<SearchResultDto, AppError>(__TAURI_INVOKE("prompt_search", { query })),
+	/**
+	 *  Lista prompts recientes con filtros por categoría, favoritos y papelera.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptList: (query: PromptListQuery) => typedError<SearchResultDto, AppError>(__TAURI_INVOKE("prompt_list", { query })),
+	/**
+	 *  Obtiene el detalle completo de un prompt, su cuerpo actual, tags y versiones.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptGet: (id: IdString) => typedError<PromptDetailDto, AppError>(__TAURI_INVOKE("prompt_get", { id })),
+	/**
+	 *  Edita un prompt activo agregando una nueva versión inmutable.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found`, `conflict` o `storage`.
+	 */
+	promptUpdate: (input: UpdatePromptInput) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_update", { input })),
+	/**
+	 *  Restaura una versión histórica creando una nueva versión vigente.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found`, `conflict` o `storage`.
+	 */
+	promptRestoreVersion: (input: RestoreVersionInput) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_restore_version", { input })),
+	/**
+	 *  Alterna el marcador de favorito de un prompt.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptToggleFavorite: (id: IdString) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_toggle_favorite", { id })),
+	/**
+	 *  Mueve un prompt a la papelera.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptTrash: (id: IdString) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_trash", { id })),
+	/**
+	 *  Restaura un prompt desde la papelera.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptRestore: (id: IdString) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_restore", { id })),
+	/**
+	 *  Elimina definitivamente un prompt de la base y del índice FTS.
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptDeletePermanently: (id: IdString) => typedError<null, AppError>(__TAURI_INVOKE("prompt_delete_permanently", { id })),
+	/**
+	 *  Registra un uso (copiar/abrir/exportar) de forma idempotente (RN-12).
+	 * 
+	 *  # Errors
+	 *  [`AppError`] `validation`, `not_found` o `storage`.
+	 */
+	promptRecordUsage: (input: RecordUsageInput) => typedError<PromptDto, AppError>(__TAURI_INVOKE("prompt_record_usage", { input })),
 	/**
 	 *  Crea una categoría. Respeta RN-10 (unicidad entre hermanos).
 	 * 
@@ -53,6 +144,13 @@ export type AppError = {
 	message: string,
 	/**  Campo implicado cuando aplica, ej. "body". */
 	field: string | null,
+};
+
+/**  Estado de salud del núcleo al iniciar la app. */
+export type AppStatusDto = {
+	ready: boolean,
+	error: AppError | null,
+	hasBackup: boolean,
 };
 
 export type CaptureSource = 
@@ -127,6 +225,24 @@ export type ExcerptSegment = {
  */
 export type IdString = string;
 
+/**  Detalle completo del prompt con su cuerpo actual, tags e historial de versiones. */
+export type PromptDetailDto = {
+	id: IdString,
+	uuid: string,
+	title: string,
+	body: string,
+	categoryId: IdString | null,
+	tags: string[],
+	currentVersionNumber: IdString,
+	status: string,
+	isFavorite: boolean,
+	useCount: IdString,
+	lastUsedAt: string | null,
+	createdAt: string,
+	updatedAt: string,
+	versions: PromptVersionDto[],
+};
+
 export type PromptDto = {
 	id: IdString,
 	uuid: string,
@@ -139,6 +255,40 @@ export type PromptDto = {
 	useCount: IdString,
 	createdAt: string,
 	updatedAt: string,
+};
+
+/**  Consulta para listar prompts sin texto de búsqueda (navegación / filtros). */
+export type PromptListQuery = {
+	categoryId: IdString | null,
+	favoritesOnly: boolean,
+	trashedOnly: boolean,
+	limit: IdString | null,
+	offset: IdString | null,
+};
+
+/**  Versión histórica inmutable de un prompt (RF-06, RN-04). */
+export type PromptVersionDto = {
+	versionNumber: IdString,
+	title: string,
+	body: string,
+	bodySize: IdString,
+	tokenEstimate: IdString,
+	changeKind: string,
+	editorNote: string | null,
+	createdAt: string,
+};
+
+/**  Registro idempotente de uso (copiado, apertura o exportación). */
+export type RecordUsageInput = {
+	promptId: IdString,
+	clientEventId: string,
+	kind: UsageKind,
+};
+
+/**  Entrada para restaurar una versión histórica como nueva versión vigente (RN-04). */
+export type RestoreVersionInput = {
+	promptId: IdString,
+	versionNumber: IdString,
 };
 
 export type SearchHitDto = {
@@ -179,6 +329,57 @@ export type TagDto = {
 	/**  Color opcional asignado por el usuario (v1: siempre `null`). */
 	color: string | null,
 	usageCount: IdString,
+};
+
+/**  Entrada para editar un prompt existente (crea nueva versión inmutable, RN-04). */
+export type UpdatePromptInput = {
+	id: IdString,
+	title: string | null,
+	body: string,
+	tags: string[],
+	categoryId: IdString | null,
+	editorNote: string | null,
+};
+
+/**  Tipo de evento de uso (RN-12). */
+export type UsageKind = "copy" | "open" | "export";
+
+/**  Categoría serializada de forma portable (sin ids autoincrementales locales). */
+export type VaultCategoryDto = {
+	uuid: string,
+	name: string,
+	parentUuid: string | null,
+	sortOrder: IdString,
+};
+
+/**  Respaldo completo de `PromptVault` en JSON. */
+export type VaultExportDto = {
+	schemaVersion: number,
+	exportedAt: string,
+	categories: VaultCategoryDto[],
+	prompts: VaultPromptDto[],
+};
+
+/**  Resumen devuelto tras importar un respaldo JSON. */
+export type VaultImportSummaryDto = {
+	categoriesCreated: IdString,
+	promptsImported: IdString,
+	promptsSkipped: IdString,
+};
+
+/**  Prompt completo con su historial inmutable de versiones y tags. */
+export type VaultPromptDto = {
+	uuid: string,
+	title: string,
+	categoryUuid: string | null,
+	status: string,
+	isFavorite: boolean,
+	useCount: IdString,
+	lastUsedAt: string | null,
+	createdAt: string,
+	updatedAt: string,
+	tags: string[],
+	versions: PromptVersionDto[],
 };
 
 /* Tauri Specta runtime */

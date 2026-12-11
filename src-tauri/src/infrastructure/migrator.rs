@@ -37,10 +37,10 @@ pub enum MigrationOutcome {
 /// - [`AppError`] con código `migration.newer_schema` si la base ya está en una
 ///   versión que este binario no conoce (downgrade de la app).
 /// - [`AppError`] con código `migration.invariant` si faltan tablas o FTS5.
-pub async fn ensure_schema(
+pub async fn ensure_schema<C: Clock + ?Sized>(
     pool: &SqlitePool,
     db_path: &Path,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<MigrationOutcome, AppError> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS schema_version (
@@ -78,6 +78,7 @@ pub async fn ensure_schema(
         .collect();
 
     if pending.is_empty() {
+        verify_invariants(pool).await?;
         return Ok(MigrationOutcome::UpToDate);
     }
 
@@ -127,10 +128,10 @@ async fn verify_applied_checksums(pool: &SqlitePool, current: i64) -> Result<(),
 }
 
 /// Requisito 4: una migración = una transacción.
-async fn apply_migration(
+async fn apply_migration<C: Clock + ?Sized>(
     pool: &SqlitePool,
     migration: &MigrationDef,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<(), AppError> {
     // `BEGIN IMMEDIATE`: si otra instancia de la app migra a la vez, una espera
     // a la otra en lugar de fallar a mitad de camino.
@@ -160,10 +161,10 @@ async fn apply_migration(
 /// `VACUUM INTO` la hace el propio SQLite desde una transacción de lectura:
 /// incluye lo que siga en el `-wal` y no depende de que nadie escriba mientras
 /// se copia el archivo (lo que sí exigía `std::fs::copy`).
-async fn backup_database(
+async fn backup_database<C: Clock + ?Sized>(
     pool: &SqlitePool,
     db_path: &Path,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<(), AppError> {
     let backup_dir = db_path
         .parent()
@@ -214,8 +215,92 @@ fn retain_last_n(backup_dir: &Path, n: usize) {
     }
 }
 
-/// Requisito 6: el esquema quedó completo y FTS5 operativo (spike R-01).
+/// Devuelve la ruta del respaldo automático más reciente, si existe.
+#[must_use]
+pub fn latest_backup(db_path: &Path) -> Option<std::path::PathBuf> {
+    let backup_dir = db_path.parent()?.join("backups");
+    let entries = std::fs::read_dir(&backup_dir).ok()?;
+
+    entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "db"))
+        .filter_map(|entry| {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .map(|modified| (modified, entry.path()))
+        })
+        .max_by(|(left_time, _), (right_time, _)| left_time.cmp(right_time))
+        .map(|(_, path)| path)
+}
+
+/// Restaura el respaldo más reciente sobre `db_path` (modo recuperación, H-06).
+///
+/// Devuelve `Ok(true)` si se restauró un respaldo, o `Ok(false)` si no había ninguno.
+///
+/// # Errors
+/// [`AppError`] `storage.io` si falla la copia o la limpieza de archivos WAL.
+pub fn restore_latest_backup(db_path: &Path) -> Result<bool, AppError> {
+    let Some(backup_path) = latest_backup(db_path) else {
+        return Ok(false);
+    };
+
+    // Quitar `-wal` y `-shm` previos evita que SQLite aplique páginas corruptas
+    // sobre el respaldo recién copiado. En Windows los hilos worker de sqlx
+    // pueden tardar unos milisegundos en soltar el descriptor tras `close()`.
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = std::path::PathBuf::from(sidecar);
+        match retry_on_sharing_violation(|| std::fs::remove_file(&sidecar_path)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    retry_on_sharing_violation(|| std::fs::copy(&backup_path, db_path).map(|_| ()))?;
+    tracing::info!(backup = %backup_path.display(), "base restaurada desde respaldo");
+    Ok(true)
+}
+
+fn retry_on_sharing_violation<F>(mut op: F) -> std::io::Result<()>
+where
+    F: FnMut() -> std::io::Result<()>,
+{
+    const MAX_ATTEMPTS: usize = 20;
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
+    for attempt in 1..=MAX_ATTEMPTS {
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt < MAX_ATTEMPTS && is_transient_lock(&error) => {
+                std::thread::sleep(DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn is_transient_lock(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Requisito 6: el esquema quedó completo, íntegro y con FTS5 operativo (spike R-01).
 async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
+    let quick_check: String = sqlx::query_scalar("PRAGMA quick_check(1)")
+        .fetch_one(pool)
+        .await?;
+    if quick_check != "ok" {
+        return Err(AppError::fatal(
+            "migration.invariant",
+            format!("integridad de SQLite comprometida: {quick_check}"),
+        ));
+    }
+
     const EXPECTED_TABLES: i64 = 9;
     let tables: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master

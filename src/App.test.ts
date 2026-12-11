@@ -3,28 +3,63 @@
  * Tests de integración de la pantalla principal contra un `api` simulado.
  *
  * Verifican lo que el usuario percibe (etiquetas accesibles, errores en línea,
- * avisos, paginación, idioma) y que el contrato enviado a Rust no cambie.
+ * recuperación de arranque, CRUD de prompts, creación de categorías, respaldo
+ * JSON, paginación e idioma) y que el contrato enviado a Rust no cambie.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { CategoryDto, SearchHitDto } from '$lib/api/bindings';
+import type { CategoryDto, PromptDetailDto, SearchHitDto } from '$lib/api/bindings';
 import { setLocale } from '$lib/i18n';
 
 const api = vi.hoisted(() => ({
+  appStatus: vi.fn<() => Promise<unknown>>(),
+  appRestoreBackup: vi.fn<() => Promise<unknown>>(),
+  vaultExport: vi.fn<() => Promise<unknown>>(),
+  vaultImport: vi.fn<(payload: unknown) => Promise<unknown>>(),
   create: vi.fn<(input: unknown) => Promise<unknown>>(),
   search: vi.fn<(query: unknown) => Promise<unknown>>(),
+  list: vi.fn<(query: unknown) => Promise<unknown>>(),
+  get: vi.fn<(id: string) => Promise<unknown>>(),
+  update: vi.fn<(input: unknown) => Promise<unknown>>(),
+  restoreVersion: vi.fn<(input: unknown) => Promise<unknown>>(),
+  toggleFavorite: vi.fn<(id: string) => Promise<unknown>>(),
+  trash: vi.fn<(id: string) => Promise<unknown>>(),
+  restore: vi.fn<(id: string) => Promise<unknown>>(),
+  deletePermanently: vi.fn<(id: string) => Promise<unknown>>(),
+  recordUsage: vi.fn<(input: unknown) => Promise<unknown>>(),
+  categoryCreate: vi.fn<(input: unknown) => Promise<unknown>>(),
   categories: vi.fn<() => Promise<unknown>>(),
   tags: vi.fn<() => Promise<unknown>>(),
 }));
 
 vi.mock('$lib/api/client', () => ({
   api: {
+    app: {
+      status: () => api.appStatus(),
+      restoreBackup: () => api.appRestoreBackup(),
+    },
+    vault: {
+      export: () => api.vaultExport(),
+      import: (payload: unknown) => api.vaultImport(payload),
+    },
     prompt: {
       create: (input: unknown) => api.create(input),
       search: (query: unknown) => api.search(query),
+      list: (query: unknown) => api.list(query),
+      get: (id: string) => api.get(id),
+      update: (input: unknown) => api.update(input),
+      restoreVersion: (input: unknown) => api.restoreVersion(input),
+      toggleFavorite: (id: string) => api.toggleFavorite(id),
+      trash: (id: string) => api.trash(id),
+      restore: (id: string) => api.restore(id),
+      deletePermanently: (id: string) => api.deletePermanently(id),
+      recordUsage: (input: unknown) => api.recordUsage(input),
     },
-    category: { list: () => api.categories() },
+    category: {
+      create: (input: unknown) => api.categoryCreate(input),
+      list: () => api.categories(),
+    },
     tag: { list: () => api.tags() },
   },
 }));
@@ -46,6 +81,36 @@ function hit(id: string): SearchHitDto {
   };
 }
 
+function detail(id: string): PromptDetailDto {
+  return {
+    id,
+    uuid: `uuid-${id}`,
+    title: `Prompt ${id}`,
+    body: 'Cuerpo completo del prompt',
+    categoryId: '3',
+    tags: ['rust'],
+    currentVersionNumber: '1',
+    status: 'active',
+    isFavorite: false,
+    useCount: '0',
+    lastUsedAt: null,
+    createdAt: '2026-10-02T12:00:00Z',
+    updatedAt: '2026-10-02T12:00:00Z',
+    versions: [
+      {
+        versionNumber: '1',
+        title: `Prompt ${id}`,
+        body: 'Cuerpo completo del prompt',
+        bodySize: '26',
+        tokenEstimate: '6',
+        changeKind: 'initial',
+        editorNote: null,
+        createdAt: '2026-10-02T12:00:00Z',
+      },
+    ],
+  };
+}
+
 const ok = (value: unknown) => Promise.resolve({ ok: true, value });
 const fail = (code: string, field: string | null = null) =>
   Promise.resolve({ ok: false, error: { kind: 'validation', code, message: code, field } });
@@ -58,12 +123,44 @@ async function type(element: HTMLElement, value: string): Promise<void> {
   await fireEvent.input(element, { target: { value } });
 }
 
+async function waitCategoriesLoaded(): Promise<HTMLSelectElement> {
+  const select = screen.getByLabelText<HTMLSelectElement>('Categoría');
+  await within(select).findByRole('option', { name: 'Desarrollo › Rust' });
+  return select;
+}
+
 describe('App', () => {
   beforeEach(() => {
     localStorage.clear();
     setLocale('es');
+    api.appStatus
+      .mockReset()
+      .mockImplementation(() => ok({ ready: true, error: null, hasBackup: false }));
+    api.appRestoreBackup
+      .mockReset()
+      .mockImplementation(() => ok({ ready: true, error: null, hasBackup: false }));
+    api.vaultExport
+      .mockReset()
+      .mockImplementation(() =>
+        ok({ schemaVersion: 1, exportedAt: '2026-10-02T12:00:00Z', categories: [], prompts: [] }),
+      );
+    api.vaultImport
+      .mockReset()
+      .mockImplementation(() =>
+        ok({ categoriesCreated: '1', promptsImported: '2', promptsSkipped: '0' }),
+      );
     api.create.mockReset().mockImplementation(() => ok({ id: '9' }));
     api.search.mockReset().mockImplementation(() => ok({ items: [], hasMore: false }));
+    api.list.mockReset().mockImplementation(() => ok({ items: [], hasMore: false }));
+    api.get.mockReset().mockImplementation((id) => ok(detail(id)));
+    api.update.mockReset().mockImplementation(() => ok({ id: '1' }));
+    api.restoreVersion.mockReset().mockImplementation(() => ok({ id: '1' }));
+    api.toggleFavorite.mockReset().mockImplementation(() => ok({ id: '1' }));
+    api.trash.mockReset().mockImplementation(() => ok({ id: '1' }));
+    api.restore.mockReset().mockImplementation(() => ok({ id: '1' }));
+    api.deletePermanently.mockReset().mockImplementation(() => ok(null));
+    api.recordUsage.mockReset().mockImplementation(() => ok({ id: '1', useCount: '1' }));
+    api.categoryCreate.mockReset().mockImplementation(() => ok(category('10', 'Prompts', '/10/')));
     api.categories
       .mockReset()
       .mockImplementation(() =>
@@ -85,13 +182,13 @@ describe('App', () => {
     it('arranca en "Sin categoría" y muestra la jerarquía con nombres', async () => {
       render(App);
 
-      const select = screen.getByLabelText<HTMLSelectElement>('Categoría');
-      await screen.findByRole('option', { name: 'Desarrollo › Rust' });
+      const select = await waitCategoriesLoaded();
       expect(select.selectedOptions[0]?.textContent).toBe('Sin categoría');
     });
 
     it('un cuerpo vacío se rechaza en línea, sin llamar al backend', async () => {
       render(App);
+      await waitCategoriesLoaded();
 
       await fireEvent.click(screen.getByRole('button', { name: 'Guardar prompt' }));
 
@@ -104,7 +201,7 @@ describe('App', () => {
 
     it('guarda con el contrato de siempre y limpia el formulario', async () => {
       render(App);
-      await screen.findByRole('option', { name: 'Desarrollo › Rust' });
+      await waitCategoriesLoaded();
 
       await type(body(), 'Explica los traits');
       await fireEvent.change(screen.getByLabelText('Categoría'), { target: { value: '3' } });
@@ -120,8 +217,19 @@ describe('App', () => {
         source: 'editor',
       });
       expect(body().value).toBe('');
-      // Las sugerencias se recargan: el vocabulario pudo crecer.
       expect(api.tags).toHaveBeenCalledTimes(2);
+    });
+
+    it('permite crear una categoría nueva desde la UI', async () => {
+      render(App);
+      await waitCategoriesLoaded();
+
+      await fireEvent.click(screen.getByRole('button', { name: '+ Nueva categoría' }));
+      await type(screen.getByLabelText('Nombre de la categoría'), 'Prompts');
+      await fireEvent.click(screen.getByRole('button', { name: 'Crear categoría' }));
+
+      await screen.findByText('Categoría creada');
+      expect(api.categoryCreate).toHaveBeenCalledWith({ name: 'Prompts', parentId: null });
     });
 
     it('los chips se marcan y desmarcan', async () => {
@@ -140,6 +248,7 @@ describe('App', () => {
 
     it('Ctrl + Enter en el cuerpo guarda', async () => {
       render(App);
+      await waitCategoriesLoaded();
       await type(body(), 'atajo');
 
       await fireEvent.keyDown(body(), { key: 'Enter', ctrlKey: true });
@@ -150,6 +259,7 @@ describe('App', () => {
     it('lleva un error del backend con campo al campo correspondiente', async () => {
       api.create.mockImplementation(() => fail('tag.too_many', 'tags'));
       render(App);
+      await waitCategoriesLoaded();
       await type(body(), 'x');
 
       await fireEvent.click(screen.getByRole('button', { name: 'Guardar prompt' }));
@@ -161,6 +271,7 @@ describe('App', () => {
     it('un error sin campo va a un aviso que solo se cierra a mano', async () => {
       api.create.mockImplementation(() => fail('storage.error'));
       render(App);
+      await waitCategoriesLoaded();
       await type(body(), 'x');
 
       await fireEvent.click(screen.getByRole('button', { name: 'Guardar prompt' }));
@@ -172,18 +283,39 @@ describe('App', () => {
     });
   });
 
-  describe('búsqueda', () => {
-    it('distingue "sin buscar", "buscando" y el número de resultados', async () => {
+  describe('biblioteca, búsqueda y detalle', () => {
+    it('lista la biblioteca al arrancar y luego busca con FTS5', async () => {
+      api.list.mockImplementation(() => ok({ items: [], hasMore: false }));
       api.search.mockImplementation(() => ok({ items: [hit('1')], hasMore: false }));
       render(App);
-      const status = screen.getByRole('status');
-      expect(status.textContent).toBe('Escribe para buscar entre tus prompts.');
 
-      await type(screen.getByRole('searchbox', { name: 'Buscar' }), 'rust');
+      const status = screen.getByRole('status');
+      await waitFor(() => expect(status.textContent).toBe('Aún no hay prompts guardados.'));
+
+      await type(screen.getByRole('searchbox', { name: 'Buscar prompts' }), 'rust');
       expect(status.textContent).toBe('Buscando…');
 
       await waitFor(() => expect(status.textContent).toBe('1 resultado'));
       expect(screen.getAllByRole('listitem')).toHaveLength(1);
+    });
+
+    it('abre el detalle completo, permite editar y enviar a papelera', async () => {
+      api.list.mockImplementation(() => ok({ items: [hit('1')], hasMore: false }));
+      render(App);
+
+      const openBtn = await screen.findByRole('button', { name: 'Abrir' });
+      await fireEvent.click(openBtn);
+
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog.textContent).toContain('Cuerpo completo del prompt');
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Editar' }));
+      await fireEvent.click(screen.getByRole('button', { name: 'Guardar nueva versión' }));
+      await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1));
+
+      const trashBtn = await screen.findByRole('button', { name: 'Mover a papelera' });
+      await fireEvent.click(trashBtn);
+      await waitFor(() => expect(api.trash).toHaveBeenCalledWith('1'));
     });
 
     it('"cargar más" pide la página siguiente y la agrega', async () => {
@@ -203,9 +335,49 @@ describe('App', () => {
     });
   });
 
+  describe('recuperación y respaldo', () => {
+    it('muestra pantalla de recuperación cuando la base falla al arrancar', async () => {
+      api.appStatus.mockImplementation(() =>
+        ok({
+          ready: false,
+          error: {
+            kind: 'fatal',
+            code: 'migration.checksum_mismatch',
+            message: 'alterada',
+            field: null,
+          },
+          hasBackup: true,
+        }),
+      );
+      render(App);
+
+      await screen.findByText('PromptVault necesita recuperación');
+      expect(screen.getByText('Las migraciones locales fueron alteradas.')).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Restaurar último respaldo' }));
+      await waitFor(() => expect(api.appRestoreBackup).toHaveBeenCalledTimes(1));
+    });
+
+    it('importa un respaldo JSON pegado y muestra el resumen', async () => {
+      render(App);
+      await waitCategoriesLoaded();
+
+      await type(
+        screen.getByLabelText('O pega aquí un respaldo JSON'),
+        '{"schemaVersion":1,"exportedAt":"2026-01-01T00:00:00Z","categories":[],"prompts":[]}',
+      );
+      await fireEvent.click(screen.getByRole('button', { name: 'Importar JSON pegado' }));
+
+      await screen.findByText(
+        'Importación completada: 2 prompts importados, 0 omitidos, 1 categorías nuevas.',
+      );
+    });
+  });
+
   describe('idioma', () => {
     it('cambia la UI en caliente, incluidos los errores ya visibles', async () => {
       render(App);
+      await waitCategoriesLoaded();
       await fireEvent.click(screen.getByRole('button', { name: 'Guardar prompt' }));
 
       await fireEvent.change(screen.getByLabelText('Idioma'), { target: { value: 'en' } });
