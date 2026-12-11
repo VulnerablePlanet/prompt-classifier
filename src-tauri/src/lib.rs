@@ -39,15 +39,28 @@ pub mod state;
 
 use tauri::Manager;
 
-pub use state::AppState;
+pub use state::{AppBootstrap, AppState};
 
 /// Construye el contrato IPC tipado (D-18).
 /// Único lugar del código que enumera los comandos expuestos al frontend.
 #[must_use]
 pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        commands::app::app_status,
+        commands::app::app_restore_backup,
+        commands::app::vault_export,
+        commands::app::vault_import,
         commands::prompt::prompt_create,
         commands::prompt::prompt_search,
+        commands::prompt::prompt_list,
+        commands::prompt::prompt_get,
+        commands::prompt::prompt_update,
+        commands::prompt::prompt_restore_version,
+        commands::prompt::prompt_toggle_favorite,
+        commands::prompt::prompt_trash,
+        commands::prompt::prompt_restore,
+        commands::prompt::prompt_delete_permanently,
+        commands::prompt::prompt_record_usage,
         commands::taxonomy::category_create,
         commands::taxonomy::category_list,
         commands::taxonomy::tag_list,
@@ -87,8 +100,9 @@ pub fn run() {
     let app = tauri::Builder::default()
         .invoke_handler(specta_builder.invoke_handler())
         .setup(|app| {
-            let state = AppState::build(app.handle())?;
-            app.manage(state);
+            // Nunca aborta el arranque: si la base falla, `AppBootstrap` queda en
+            // estado `Failed` para que la UI ofrezca recuperación (H-06).
+            app.manage(AppBootstrap::init(app.handle()));
             Ok(())
         })
         .run(tauri::generate_context!());

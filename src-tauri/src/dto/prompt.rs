@@ -146,3 +146,86 @@ pub struct SearchResultDto {
     pub items: Vec<SearchHitDto>,
     pub has_more: bool,
 }
+
+/// Consulta para listar prompts sin texto de búsqueda (navegación / filtros).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptListQuery {
+    pub category_id: Option<IdString>,
+    pub favorites_only: bool,
+    pub trashed_only: bool,
+    pub limit: Option<IdString>,
+    pub offset: Option<IdString>,
+}
+
+/// Entrada para editar un prompt existente (crea nueva versión inmutable, RN-04).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdatePromptInput {
+    pub id: IdString,
+    pub title: Option<String>,
+    pub body: String,
+    pub tags: Vec<String>,
+    pub category_id: Option<IdString>,
+    pub editor_note: Option<String>,
+}
+
+/// Entrada para restaurar una versión histórica como nueva versión vigente (RN-04).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreVersionInput {
+    pub prompt_id: IdString,
+    pub version_number: IdString,
+}
+
+/// Tipo de evento de uso (RN-12).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum UsageKind {
+    Copy,
+    Open,
+    Export,
+}
+
+/// Registro idempotente de uso (copiado, apertura o exportación).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordUsageInput {
+    pub prompt_id: IdString,
+    pub client_event_id: String,
+    pub kind: UsageKind,
+}
+
+/// Versión histórica inmutable de un prompt (RF-06, RN-04).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptVersionDto {
+    pub version_number: IdString,
+    pub title: String,
+    pub body: String,
+    pub body_size: IdString,
+    pub token_estimate: IdString,
+    pub change_kind: String,
+    pub editor_note: Option<String>,
+    pub created_at: String,
+}
+
+/// Detalle completo del prompt con su cuerpo actual, tags e historial de versiones.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PromptDetailDto {
+    pub id: IdString,
+    pub uuid: String,
+    pub title: String,
+    pub body: String,
+    pub category_id: Option<IdString>,
+    pub tags: Vec<String>,
+    pub current_version_number: IdString,
+    pub status: String,
+    pub is_favorite: bool,
+    pub use_count: IdString,
+    pub last_used_at: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+    pub versions: Vec<PromptVersionDto>,
+}

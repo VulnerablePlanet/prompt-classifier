@@ -34,4 +34,25 @@ impl FtsIndex for SqliteFtsIndex {
 
         Ok(())
     }
+
+    async fn reindex_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        record: FtsRecord<'_>,
+    ) -> Result<(), StorageError> {
+        self.delete_prompt(transaction, record.prompt_id).await?;
+        self.index_new_prompt(transaction, record).await
+    }
+
+    async fn delete_prompt(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+    ) -> Result<(), StorageError> {
+        sqlx::query("DELETE FROM prompt_fts WHERE rowid = ?1")
+            .bind(prompt_id)
+            .execute(&mut **transaction)
+            .await?;
+        Ok(())
+    }
 }

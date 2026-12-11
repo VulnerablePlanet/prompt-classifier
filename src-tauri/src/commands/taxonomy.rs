@@ -8,7 +8,7 @@ use tauri::State;
 
 use crate::dto::{CategoryDto, CreateCategoryInput, TagDto};
 use crate::errors::AppError;
-use crate::state::AppState;
+use crate::state::AppBootstrap;
 
 /// Crea una categoría. Respeta RN-10 (unicidad entre hermanos).
 ///
@@ -19,9 +19,10 @@ use crate::state::AppState;
 #[tauri::command]
 #[specta::specta]
 pub async fn category_create(
-    state: State<'_, AppState>,
+    bootstrap: State<'_, AppBootstrap>,
     input: CreateCategoryInput,
 ) -> Result<CategoryDto, AppError> {
+    let state = bootstrap.ready().await?;
     state.categories.create(input).await
 }
 
@@ -32,7 +33,10 @@ pub async fn category_create(
 #[allow(clippy::unreachable)]
 #[tauri::command]
 #[specta::specta]
-pub async fn category_list(state: State<'_, AppState>) -> Result<Vec<CategoryDto>, AppError> {
+pub async fn category_list(
+    bootstrap: State<'_, AppBootstrap>,
+) -> Result<Vec<CategoryDto>, AppError> {
+    let state = bootstrap.ready().await?;
     state.categories.list().await
 }
 
@@ -43,6 +47,7 @@ pub async fn category_list(state: State<'_, AppState>) -> Result<Vec<CategoryDto
 #[allow(clippy::unreachable)]
 #[tauri::command]
 #[specta::specta]
-pub async fn tag_list(state: State<'_, AppState>) -> Result<Vec<TagDto>, AppError> {
+pub async fn tag_list(bootstrap: State<'_, AppBootstrap>) -> Result<Vec<TagDto>, AppError> {
+    let state = bootstrap.ready().await?;
     state.tags.list().await
 }

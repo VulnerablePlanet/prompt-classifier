@@ -1,5 +1,5 @@
 allowBuilds:
-  esbuild: set this to true or false
+  esbuild: true
 # pnpm 11+ lee estos settings acá (ya no en el campo "pnpm" de package.json).
 onlyBuiltDependencies:
   - esbuild

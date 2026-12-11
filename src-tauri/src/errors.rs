@@ -179,8 +179,14 @@ impl From<TagDomainError> for AppError {
 
 impl From<StorageError> for AppError {
     fn from(error: StorageError) -> Self {
-        // Los detalles de infra nunca se filtran crudos: se sanitizan.
-        Self::storage("storage.error", error.to_string())
+        // Los detalles de infra (SQL, nombres de restricciones, rutas) nunca
+        // cruzan la frontera IPC: quedan en el log y al frontend le llega un
+        // `code` estable con un mensaje genérico.
+        tracing::error!(%error, "fallo de almacenamiento");
+        Self::storage(
+            "storage.error",
+            "no se pudo completar la operación de almacenamiento",
+        )
     }
 }
 
@@ -188,9 +194,10 @@ impl From<StorageError> for AppError {
 // errores crudos de sqlx; se normalizan por el mismo camino que StorageError.
 impl From<sqlx::Error> for AppError {
     fn from(error: sqlx::Error) -> Self {
-        Self::storage("storage.error", error.to_string())
+        StorageError::from(error).into()
     }
 }
+
 impl From<tauri::Error> for AppError {
     fn from(error: tauri::Error) -> Self {
         Self::fatal("app.tauri", error.to_string())
@@ -199,6 +206,33 @@ impl From<tauri::Error> for AppError {
 
 impl From<std::io::Error> for AppError {
     fn from(error: std::io::Error) -> Self {
-        Self::storage("storage.io", error.to_string())
+        // El texto de `io::Error` suele incluir rutas absolutas del usuario.
+        tracing::error!(%error, "fallo de entrada/salida");
+        Self::storage("storage.io", "no se pudo acceder a los archivos de datos")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn storage_error_no_filtra_el_texto_de_sqlx() {
+        let crudo = sqlx::Error::Protocol("fts5: syntax error near \"NOT\"".to_string());
+        let error = AppError::from(crudo);
+        assert_eq!(error.kind, ErrorKind::Storage);
+        assert_eq!(error.code, "storage.error");
+        assert!(!error.message.contains("fts5"), "{}", error.message);
+    }
+
+    #[test]
+    fn io_error_no_filtra_rutas() {
+        let crudo = std::io::Error::new(
+            std::io::ErrorKind::PermissionDenied,
+            "/home/usuario/.local/share/promptvault/promptvault.db",
+        );
+        let error = AppError::from(crudo);
+        assert_eq!(error.code, "storage.io");
+        assert!(!error.message.contains("/home"), "{}", error.message);
     }
 }

@@ -5,3 +5,5 @@ src/lib/api/bindings.ts
 pnpm-lock.yaml
 build/
 dist/
+.serena/
+src-tauri/gen/

@@ -4,8 +4,10 @@ node_modules/
 
 # Rust / Tauri
 src-tauri/target/
-src-tauri/gen/
+src-tauri/gen/schemas/
 target/
+*.keystore
+*.jks
 
 # Builds
 dist/
@@ -26,6 +28,7 @@ Thumbs.db
 
 # Tooling de agentes (registro de skills; no es código del producto)
 .atl/
+.serena/
 
 # Cobertura
 coverage/

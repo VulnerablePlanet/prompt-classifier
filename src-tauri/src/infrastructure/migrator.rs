@@ -3,7 +3,7 @@
 //! Requisitos no negociables (RNF-10):
 //!  1. Apénd-only e inmutables: un archivo publicado jamás se edita.
 //!  2. Checksum por migración (sha256 embebido por build.rs) → detecta alteración.
-//!  3. Backup automático previo (con checkpoint de WAL), retención de los últimos 3.
+//!  3. Backup automático previo (`VACUUM INTO`, consistente), retención de los últimos 3.
 //!  4. Una transacción por migración; fallo → rollback y arranque aborta.
 //!  5. Forward-only: no hay down migrations.
 //!  6. Verificación de invariantes post-migración (tablas + FTS5).
@@ -34,11 +34,13 @@ pub enum MigrationOutcome {
 /// # Errors
 /// - [`AppError`] con código `migration.checksum_mismatch` si una migración ya
 ///   aplicada no coincide con su checksum (archivo alterado).
+/// - [`AppError`] con código `migration.newer_schema` si la base ya está en una
+///   versión que este binario no conoce (downgrade de la app).
 /// - [`AppError`] con código `migration.invariant` si faltan tablas o FTS5.
-pub async fn ensure_schema(
+pub async fn ensure_schema<C: Clock + ?Sized>(
     pool: &SqlitePool,
     db_path: &Path,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<MigrationOutcome, AppError> {
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS schema_version (
@@ -55,6 +57,19 @@ pub async fn ensure_schema(
         .fetch_one(pool)
         .await?;
 
+    // Downgrade: la base la migró una versión más nueva de la app. Seguir
+    // arrancaría sobre un esquema desconocido para este binario.
+    let latest = MIGRATIONS.last().map_or(0, |migration| migration.version);
+    if current > latest {
+        return Err(AppError::fatal(
+            "migration.newer_schema",
+            format!(
+                "la base está en la versión {current} del esquema y esta versión de la app \
+                 solo conoce hasta la {latest}"
+            ),
+        ));
+    }
+
     verify_applied_checksums(pool, current).await?;
 
     let pending: Vec<&MigrationDef> = MIGRATIONS
@@ -63,6 +78,7 @@ pub async fn ensure_schema(
         .collect();
 
     if pending.is_empty() {
+        verify_invariants(pool).await?;
         return Ok(MigrationOutcome::UpToDate);
     }
 
@@ -79,12 +95,10 @@ pub async fn ensure_schema(
 
     verify_invariants(pool).await?;
 
-    let to = MIGRATIONS
-        .last()
-        .map(|migration| migration.version)
-        .unwrap_or(current);
-
-    Ok(MigrationOutcome::Migrated { from: current, to })
+    Ok(MigrationOutcome::Migrated {
+        from: current,
+        to: latest,
+    })
 }
 
 /// Requisito 2: compara el checksum almacenado vs. el embebido de cada
@@ -114,12 +128,14 @@ async fn verify_applied_checksums(pool: &SqlitePool, current: i64) -> Result<(),
 }
 
 /// Requisito 4: una migración = una transacción.
-async fn apply_migration(
+async fn apply_migration<C: Clock + ?Sized>(
     pool: &SqlitePool,
     migration: &MigrationDef,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<(), AppError> {
-    let mut transaction = pool.begin().await?;
+    // `BEGIN IMMEDIATE`: si otra instancia de la app migra a la vez, una espera
+    // a la otra en lugar de fallar a mitad de camino.
+    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
 
     sqlx::raw_sql(migration.sql)
         .execute(&mut *transaction)
@@ -140,17 +156,16 @@ async fn apply_migration(
     Ok(())
 }
 
-/// Requisito 3: checkpoint del WAL y copia del archivo, conservando 3 copias.
-async fn backup_database(
+/// Requisito 3: copia consistente de la base, conservando 3 copias.
+///
+/// `VACUUM INTO` la hace el propio SQLite desde una transacción de lectura:
+/// incluye lo que siga en el `-wal` y no depende de que nadie escriba mientras
+/// se copia el archivo (lo que sí exigía `std::fs::copy`).
+async fn backup_database<C: Clock + ?Sized>(
     pool: &SqlitePool,
     db_path: &Path,
-    clock: &dyn Clock,
+    clock: &C,
 ) -> Result<(), AppError> {
-    // Pasa el contenido del -wal al archivo principal para una copia consistente.
-    sqlx::query("PRAGMA wal_checkpoint(TRUNCATE)")
-        .execute(pool)
-        .await?;
-
     let backup_dir = db_path
         .parent()
         .ok_or_else(|| AppError::fatal("migration.path", "la base no tiene directorio padre"))?
@@ -158,8 +173,16 @@ async fn backup_database(
     std::fs::create_dir_all(&backup_dir)?;
 
     let stamp = clock.now_iso().replace([':', '.'], "-");
-    let backup_name = format!("pre-migrate-{stamp}.db");
-    std::fs::copy(db_path, backup_dir.join(backup_name))?;
+    let backup_path = backup_dir.join(format!("pre-migrate-{stamp}.db"));
+    let target = backup_path
+        .to_str()
+        .ok_or_else(|| AppError::fatal("migration.path", "la ruta del backup no es UTF-8"))?
+        .to_owned();
+
+    sqlx::query("VACUUM INTO ?1")
+        .bind(target)
+        .execute(pool)
+        .await?;
 
     retain_last_n(&backup_dir, BACKUP_RETENTION);
     Ok(())
@@ -192,8 +215,92 @@ fn retain_last_n(backup_dir: &Path, n: usize) {
     }
 }
 
-/// Requisito 6: el esquema quedó completo y FTS5 operativo (spike R-01).
+/// Devuelve la ruta del respaldo automático más reciente, si existe.
+#[must_use]
+pub fn latest_backup(db_path: &Path) -> Option<std::path::PathBuf> {
+    let backup_dir = db_path.parent()?.join("backups");
+    let entries = std::fs::read_dir(&backup_dir).ok()?;
+
+    entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "db"))
+        .filter_map(|entry| {
+            entry
+                .metadata()
+                .ok()
+                .and_then(|meta| meta.modified().ok())
+                .map(|modified| (modified, entry.path()))
+        })
+        .max_by(|(left_time, _), (right_time, _)| left_time.cmp(right_time))
+        .map(|(_, path)| path)
+}
+
+/// Restaura el respaldo más reciente sobre `db_path` (modo recuperación, H-06).
+///
+/// Devuelve `Ok(true)` si se restauró un respaldo, o `Ok(false)` si no había ninguno.
+///
+/// # Errors
+/// [`AppError`] `storage.io` si falla la copia o la limpieza de archivos WAL.
+pub fn restore_latest_backup(db_path: &Path) -> Result<bool, AppError> {
+    let Some(backup_path) = latest_backup(db_path) else {
+        return Ok(false);
+    };
+
+    // Quitar `-wal` y `-shm` previos evita que SQLite aplique páginas corruptas
+    // sobre el respaldo recién copiado. En Windows los hilos worker de sqlx
+    // pueden tardar unos milisegundos en soltar el descriptor tras `close()`.
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = db_path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        let sidecar_path = std::path::PathBuf::from(sidecar);
+        match retry_on_sharing_violation(|| std::fs::remove_file(&sidecar_path)) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+
+    retry_on_sharing_violation(|| std::fs::copy(&backup_path, db_path).map(|_| ()))?;
+    tracing::info!(backup = %backup_path.display(), "base restaurada desde respaldo");
+    Ok(true)
+}
+
+fn retry_on_sharing_violation<F>(mut op: F) -> std::io::Result<()>
+where
+    F: FnMut() -> std::io::Result<()>,
+{
+    const MAX_ATTEMPTS: usize = 20;
+    const DELAY: std::time::Duration = std::time::Duration::from_millis(100);
+
+    for attempt in 1..=MAX_ATTEMPTS {
+        match op() {
+            Ok(()) => return Ok(()),
+            Err(error) if attempt < MAX_ATTEMPTS && is_transient_lock(&error) => {
+                std::thread::sleep(DELAY);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn is_transient_lock(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::PermissionDenied
+        || matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+/// Requisito 6: el esquema quedó completo, íntegro y con FTS5 operativo (spike R-01).
 async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
+    let quick_check: String = sqlx::query_scalar("PRAGMA quick_check(1)")
+        .fetch_one(pool)
+        .await?;
+    if quick_check != "ok" {
+        return Err(AppError::fatal(
+            "migration.invariant",
+            format!("integridad de SQLite comprometida: {quick_check}"),
+        ));
+    }
+
     const EXPECTED_TABLES: i64 = 9;
     let tables: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master

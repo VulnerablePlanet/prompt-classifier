@@ -226,6 +226,15 @@ textarea.control {
   background: var(--color-surface);
 }
 
+.btn-danger {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
 .btn:disabled {
   opacity: 0.65;
   cursor: progress;

@@ -11,9 +11,10 @@ use crate::repositories::sqlite::SqliteSearchRepo;
 use crate::repositories::{SearchHit, SearchRepo};
 
 /// Tope de resultados por página para no llenar el IPC de objetos pesados.
-const DEFAULT_LIMIT: i64 = 50;
-const MAX_LIMIT: i64 = 200;
+pub(crate) const DEFAULT_LIMIT: i64 = 50;
+pub(crate) const MAX_LIMIT: i64 = 200;
 
+#[derive(Clone)]
 pub struct SearchService {
     db: Database,
     search: Arc<dyn SearchRepo>,
@@ -94,7 +95,7 @@ impl From<SearchHit> for SearchHitDto {
 ///
 /// # Errors
 /// [`AppError`] de validacion si el texto no es un entero valido.
-fn parse_count(value: Option<&IdString>, default: i64) -> Result<i64, AppError> {
+pub(crate) fn parse_count(value: Option<&IdString>, default: i64) -> Result<i64, AppError> {
     value
         .map(|v| {
             v.0.parse::<i64>().map_err(|_| {

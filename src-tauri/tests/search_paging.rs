@@ -7,11 +7,13 @@
 
 use std::sync::Arc;
 
-use promptvault_lib::dto::{CaptureSource, CreatePromptInput, IdString, SearchQuery};
+use promptvault_lib::dto::{
+    CaptureSource, CreateCategoryInput, CreatePromptInput, IdString, SearchQuery,
+};
 use promptvault_lib::infrastructure::clock::SystemClock;
 use promptvault_lib::infrastructure::db::Database;
 use promptvault_lib::infrastructure::migrator;
-use promptvault_lib::services::{PromptWriter, SearchService};
+use promptvault_lib::services::{CategoryService, PromptWriter, SearchService};
 
 async fn servicios() -> (PromptWriter, SearchService, tempfile::TempDir) {
     let dir = tempfile::TempDir::new().expect("crear directorio temporal");
@@ -119,4 +121,103 @@ async fn las_paginas_no_se_solapan() {
             "'{titulo}' aparece en ambas páginas: se solapan"
         );
     }
+}
+
+/// `AND`, `OR` y `NOT` en mayúsculas sobrevivían al saneado y FTS5 los leía
+/// como operadores: `"NOT"` o `"común OR"` terminaban en `fts5: syntax error`
+/// y la UI mostraba un error de almacenamiento en lugar de resultados.
+#[tokio::test]
+async fn las_palabras_reservadas_de_fts5_no_rompen_la_busqueda() {
+    let (writer, search, _dir) = servicios().await;
+    sembrar(&writer, 1).await;
+
+    for texto in [
+        "NOT",
+        "OR",
+        "AND",
+        "NEAR",
+        "común NOT",
+        "común OR",
+        "AND común",
+    ] {
+        let resultado = search
+            .search(SearchQuery {
+                text: Some(texto.to_string()),
+                limit: None,
+                offset: None,
+            })
+            .await;
+        assert!(
+            resultado.is_ok(),
+            "'{texto}' rompió la búsqueda: {resultado:?}"
+        );
+    }
+
+    // Y se buscan como texto: "común AND" exige ambos términos, no un operador.
+    let con_and = search
+        .search(SearchQuery {
+            text: Some("común AND".to_string()),
+            limit: None,
+            offset: None,
+        })
+        .await
+        .expect("buscar");
+    assert!(
+        con_and.items.is_empty(),
+        "'AND' es un término más, no un operador"
+    );
+}
+
+/// Guardados simultáneos con categoría: la transacción lee la categoría antes
+/// de escribir. Diferida, en WAL fallaba al instante con `SQLITE_BUSY_SNAPSHOT`
+/// (sin respetar `busy_timeout`) en cuanto otro guardado confirmaba en medio.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn guardados_concurrentes_con_categoria_no_fallan() {
+    let (writer, _search, _dir) = servicios().await;
+    let categorias = CategoryService::new(writer.db().clone(), Arc::new(SystemClock));
+    let categoria = categorias
+        .create(CreateCategoryInput {
+            name: "Concurrente".to_string(),
+            parent_id: None,
+        })
+        .await
+        .expect("crear categoría");
+
+    let writer = Arc::new(writer);
+    let tareas: Vec<_> = (0..16)
+        .map(|indice| {
+            let writer = Arc::clone(&writer);
+            let categoria_id = categoria.id.clone();
+            tokio::spawn(async move {
+                writer
+                    .create(CreatePromptInput {
+                        title: None,
+                        body: format!("guardado concurrente {indice}"),
+                        tags: vec!["compartido".to_string(), format!("propio-{indice}")],
+                        category_id: Some(categoria_id),
+                        source: CaptureSource::Editor,
+                    })
+                    .await
+            })
+        })
+        .collect();
+
+    for tarea in tareas {
+        let resultado = tarea.await.expect("la tarea no debe abortar");
+        assert!(
+            resultado.is_ok(),
+            "guardado concurrente falló: {resultado:?}"
+        );
+    }
+
+    let compartido: (i64, i64) =
+        sqlx::query_as("SELECT COUNT(*), MAX(usage_count) FROM tag WHERE name = 'compartido'")
+            .fetch_one(writer.db().pool())
+            .await
+            .expect("leer tag compartido");
+    assert_eq!(
+        compartido,
+        (1, 16),
+        "un solo tag, contado por los 16 guardados"
+    );
 }
