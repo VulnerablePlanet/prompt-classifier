@@ -222,6 +222,73 @@ async fn get_update_and_restore_version_preserve_immutable_history_and_reindex_f
 }
 
 #[tokio::test]
+async fn restore_version_propagates_category_read_error_and_rolls_back() {
+    let h = setup().await;
+    let category = h
+        .categories
+        .create(CreateCategoryInput {
+            name: "Categoría de prueba".to_string(),
+            parent_id: None,
+        })
+        .await
+        .expect("crear categoría");
+    let created = h
+        .writer
+        .create(CreatePromptInput {
+            title: Some("Con categoría".to_string()),
+            body: "Contenido de la única versión".to_string(),
+            tags: vec![],
+            category_id: Some(category.id.clone()),
+            source: CaptureSource::Editor,
+        })
+        .await
+        .expect("crear prompt");
+    let id = IdString(created.id.to_string());
+
+    // Simula que la categoría desaparece después de que la transacción leyó
+    // su id, pero antes de leer su nombre para reindexar FTS. La FK limpia
+    // `prompt.category_id`, pero el snapshot en memoria aún tiene el id viejo.
+    let category_id: i64 = category
+        .id
+        .0
+        .parse()
+        .expect("el id de categoría debe ser numérico");
+    sqlx::query(&format!(
+        "CREATE TRIGGER borrar_categoria_al_versionar
+         AFTER INSERT ON prompt_version
+         WHEN NEW.version_number > 1
+         BEGIN
+             DELETE FROM category WHERE id = {category_id};
+         END"
+    ))
+    .execute(h.writer.db().pool())
+    .await
+    .expect("crear trigger de prueba");
+
+    let error = h
+        .writer
+        .restore_version(RestoreVersionInput {
+            prompt_id: id.clone(),
+            version_number: IdString("1".to_string()),
+        })
+        .await
+        .expect_err("la lectura fallida de la categoría no debe silenciarse");
+    assert_eq!(error.code, "category.not_found");
+
+    let detail = h.reader.get(&id).await.expect("leer detalle");
+    assert_eq!(
+        detail.current_version_number.0, "1",
+        "la restauración fallida debe revertir la nueva versión"
+    );
+    assert_eq!(detail.versions.len(), 1);
+    assert_eq!(
+        h.categories.list().await.expect("listar categorías").len(),
+        1,
+        "el rollback también debe conservar la categoría que borró el trigger"
+    );
+}
+
+#[tokio::test]
 async fn trash_restore_delete_and_idempotent_usage_work_end_to_end() {
     let h = setup().await;
 

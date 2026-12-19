@@ -314,10 +314,10 @@ impl PromptWriter {
             )
             .await?;
 
+        // El nombre de la categoría alimenta el índice FTS: un fallo de lectura
+        // debe revertir la restauración, no indexar una categoría vacía.
         let category_name = match existing.category_id {
-            Some(cat_id) => load_category_name(&self.categories, &mut transaction, cat_id)
-                .await
-                .unwrap_or_default(),
+            Some(cat_id) => load_category_name(&self.categories, &mut transaction, cat_id).await?,
             None => String::new(),
         };
         let tag_names = load_prompt_tag_names(&mut transaction, prompt_id).await?;

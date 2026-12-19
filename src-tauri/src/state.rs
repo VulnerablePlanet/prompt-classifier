@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use tauri::{AppHandle, Manager};
-use tokio::sync::RwLock;
+use tokio::sync::{Mutex, RwLock};
 
 use crate::dto::AppStatusDto;
 use crate::errors::AppError;
@@ -81,6 +81,9 @@ enum BootstrapState {
 /// viva la ventana para que la UI muestre el modo recuperación (H-06).
 pub struct AppBootstrap {
     inner: RwLock<BootstrapState>,
+    /// Serializa las recuperaciones para que dos invocaciones concurrentes no
+    /// copien ni renombren el mismo respaldo al mismo tiempo.
+    recovery: Mutex<()>,
 }
 
 impl AppBootstrap {
@@ -117,6 +120,7 @@ impl AppBootstrap {
 
         Self {
             inner: RwLock::new(state),
+            recovery: Mutex::new(()),
         }
     }
 
@@ -152,6 +156,10 @@ impl AppBootstrap {
     /// # Errors
     /// [`AppError`] si no hay respaldo o si la restauración sigue fallando.
     pub async fn restore_latest_backup(&self) -> Result<AppStatusDto, AppError> {
+        // Un segundo clic mientras se recupera debe esperar y ver el estado
+        // resultante, no lanzar otra restauración sobre los mismos archivos.
+        let _recovery = self.recovery.lock().await;
+
         let db_path = {
             let guard = self.inner.read().await;
             match &*guard {
@@ -166,7 +174,13 @@ impl AppBootstrap {
             }
         };
 
-        let restored = migrator::restore_latest_backup(&db_path)?;
+        // La copia y los reintentos con `thread::sleep` son bloqueantes: no
+        // deben ocupar un worker del runtime async.
+        let restore_path = db_path.clone();
+        let restored =
+            tokio::task::spawn_blocking(move || migrator::restore_latest_backup(&restore_path))
+                .await
+                .map_err(|error| AppError::fatal("app.join", error.to_string()))??;
         if !restored {
             return Err(AppError::not_found(
                 "migration.backup_missing",
@@ -208,5 +222,62 @@ impl AppBootstrap {
         })
         .await
         .map_err(|error| AppError::fatal("app.join", error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::infrastructure::clock::SystemClock;
+    use crate::infrastructure::migrator::MigrationOutcome;
+
+    #[tokio::test]
+    async fn restauraciones_concurrentes_dejan_un_unico_estado_consistente(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        let seed_path = dir.path().join("seed.db");
+        let seed = Database::open(&seed_path).await?;
+        let outcome = migrator::ensure_schema(seed.pool(), &seed_path, &SystemClock).await?;
+        assert!(matches!(outcome, MigrationOutcome::Migrated { .. }));
+
+        let backup_dir = dir.path().join("backups");
+        std::fs::create_dir_all(&backup_dir)?;
+        let backup_path = backup_dir.join("pre-migrate-test.db");
+        sqlx::query("VACUUM INTO ?1")
+            .bind(backup_path.to_string_lossy().into_owned())
+            .execute(seed.pool())
+            .await?;
+        seed.pool().close().await;
+        drop(seed);
+
+        let db_path = dir.path().join(Database::FILENAME);
+        let bootstrap = AppBootstrap {
+            inner: RwLock::new(BootstrapState::Failed {
+                error: AppError::fatal("test.startup", "fallo simulado"),
+                db_path: db_path.clone(),
+            }),
+            recovery: Mutex::new(()),
+        };
+
+        let (first, second, third) = tokio::join!(
+            bootstrap.restore_latest_backup(),
+            bootstrap.restore_latest_backup(),
+            bootstrap.restore_latest_backup(),
+        );
+        for result in [first, second, third] {
+            let status = result?;
+            assert!(status.ready, "el estado debe quedar operativo");
+            assert!(status.error.is_none());
+        }
+        assert!(bootstrap.status().await.ready);
+
+        let db = Database::open(&db_path).await?;
+        let outcome = migrator::ensure_schema(db.pool(), &db_path, &SystemClock).await?;
+        assert!(matches!(outcome, MigrationOutcome::UpToDate));
+        let integrity: String = sqlx::query_scalar("PRAGMA integrity_check")
+            .fetch_one(db.pool())
+            .await?;
+        assert_eq!(integrity, "ok");
+        Ok(())
     }
 }
