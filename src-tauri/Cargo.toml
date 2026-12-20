@@ -40,7 +40,7 @@ sqlx = { version = "0.8", default-features = false, features = [
   "macros",
   "derive",
 ] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "sync"] }
 async-trait = "0.1"
 
 # Tiempo (D-08: ISO-8601 UTC) e identificadores globales (D-07)
