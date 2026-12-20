@@ -6,7 +6,13 @@
   "permissions": [
     "core:app:default",
     "core:event:default",
+    "core:resources:default",
     "core:webview:default",
-    "core:window:default"
+    "core:window:default",
+    "updater:allow-check",
+    "updater:allow-download-and-install",
+    "process:allow-restart",
+    "opener:allow-open-url",
+    "opener:allow-default-urls"
   ]
 }

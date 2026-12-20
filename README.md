@@ -1,14 +1,15 @@
 # PromptVault
 
-Clasificador de prompts de IA **local-first**: guardar, organizar, versionar, buscar, respaldar y recuperar prompts sin depender de la nube. Privacidad por diseño (RNF-02): nada sale del dispositivo (ver [PRIVACY.md](PRIVACY.md)).
+Clasificador de prompts de IA **local-first**: guardar, organizar, versionar, buscar, respaldar y recuperar prompts sin depender de la nube. Privacidad por diseño (RNF-02): tus prompts nunca salen del dispositivo; la única conexión saliente posible es la comprobación de actualizaciones de escritorio (ver [PRIVACY.md](PRIVACY.md)).
 
-## Funcionalidades principales (v0.1.0)
+## Funcionalidades principales (v0.1.1)
 
 - **Captura y edición versionada**: creación y edición de prompts con historial inmutable de versiones (`prompt_version`) y restauración a versiones anteriores.
 - **Búsqueda FTS5 + navegación**: búsqueda de texto completo con ranking BM25, resaltado seguro por segmentos, listado por actualización reciente, filtro por categoría jerárquica, favoritos y papelera.
 - **Categorías y etiquetas**: árbol materializado de categorías con creación desde la UI y vocabulario de etiquetas ordenado por uso.
 - **Uso idempotente**: copia rápida al portapapeles con registro de usos.
 - **Respaldo portátil (JSON) y recuperación**: exportación e importación JSON idempotente, verificación de integridad al arranque y recuperación desde el último respaldo automático si falla la base local.
+- **Actualizaciones in-app (escritorio)**: comprobación manual en Ajustes y automática al iniciar (cada 24 h, desactivable), aviso de versión nueva, descarga con progreso, verificación de firma e instalación/reinicio solo con confirmación del usuario. En Android/iOS no hay updater y se enlaza a GitHub Releases.
 
 ## Stack
 
@@ -26,7 +27,7 @@ Clasificador de prompts de IA **local-first**: guardar, organizar, versionar, bu
 ### Windows (primario)
 
 - **Node.js** ≥ 20 y **pnpm** ≥ 11
-- **Rust** (stable) con MSVC toolchain
+- **Rust** ≥ 1.92 (stable) con MSVC toolchain
 - **WebView2 Runtime** (preinstalado en Windows 10/11)
 
 ### Linux (CI o desarrollo)
@@ -74,14 +75,42 @@ pnpm run gen:bindings        # regenera src/lib/api/bindings.ts
 pnpm run test:bindings       # verifica que bindings.ts está sincronizado
 ```
 
+## Actualizaciones in-app (escritorio)
+
+La app usa `tauri-plugin-updater` (Windows, Linux y macOS) con firma obligatoria de los artefactos y `requireSignedVersion` para vincular cada firma a su versión:
+
+- Endpoint: `https://github.com/VulnerablePlanet/prompt-classifier/releases/latest/download/latest.json`.
+- En Ajustes → **Actualizaciones** se puede buscar una versión nueva manualmente y activar o desactivar la búsqueda automática al iniciar (cada 24 h como máximo). Nunca se instala nada sin confirmación explícita.
+- En Windows se prefiere el instalador NSIS (`updaterJsonPreferNsis: true` en el workflow).
+- Android e iOS no soportan el updater: la sección enlaza a GitHub Releases.
+
+### Clave de firma
+
+La clave privada **no se versiona**. Se genera una sola vez (el ejemplo usa `--ci` para no pedir contraseña; si se omite, el CLI pide una y hay que configurar también `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`):
+
+```bash
+pnpm tauri signer generate --ci -w ~/.tauri/promptvault-updater.key
+```
+
+- La clave pública (contenido de `promptvault-updater.key.pub`) está en `src-tauri/tauri.conf.json` → `plugins.updater.pubkey`.
+- La clave privada se carga como secreto de GitHub `TAURI_SIGNING_PRIVATE_KEY` (contenido del archivo `.key`). Si se protegió con contraseña, agregar el secreto `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` y la variable de entorno equivalente en el paso de `tauri-action` de `release.yml`.
+- Si se pierde la clave privada no se pueden firmar actualizaciones nuevas para las apps ya instaladas.
+
 ## Publicar una Release en GitHub
 
 Los workflows en `.github/workflows/` automatizan la verificación y publicación:
 
 1. `ci.yml`: ejecuta `frontend`, `rust` (Linux y Windows), `bindings` y `android` en cada push/PR a `main`.
-2. `release.yml`: al crear un tag `v*` (por ejemplo `v0.1.0`), valida todas las pruebas y genera un **borrador (Draft) de GitHub Release** con instaladores de escritorio (Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`, macOS `.dmg`) y artefactos Android (`.apk` y `.aab`).
+2. `release.yml`: al crear un tag `v*` (por ejemplo `v0.1.1`), valida todas las pruebas y genera un **borrador (Draft) de GitHub Release** con instaladores de escritorio (Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`, macOS `.dmg`), artefactos Android (`.apk` y `.aab`) y, en escritorio, los artefactos del updater (`latest.json` y firmas `.sig`).
 
-Antes de publicar el borrador: actualiza `CHANGELOG.md` con la versión correspondiente, adjunta un archivo `SHA256SUMS` generado a partir de los assets y revisa las notas de la release.
+Antes de publicar el borrador:
+
+1. Actualiza `CHANGELOG.md` y la versión en `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` y `Cargo.lock`.
+2. Verifica que el borrador incluya `latest.json`, las firmas `.sig` de los instaladores de escritorio y todos los assets esperados.
+3. Adjunta un archivo `SHA256SUMS` generado a partir de todos los assets de la release (incluidos `latest.json` y los `.sig`) y revisa las notas de la release.
+4. Publica la release (no como borrador ni prerelease) para que `/releases/latest/download/latest.json` empiece a servir la versión nueva.
+
+> v0.1.1 es la primera base actualizable: quien tenga v0.1.0 debe instalarla manualmente. Las versiones posteriores (v0.1.2+) llegan por el updater integrado.
 
 ## Changelog
 

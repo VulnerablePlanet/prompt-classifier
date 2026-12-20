@@ -85,12 +85,14 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: 'PromptVault ${{ inputs.tag || github.ref_name }}'
           releaseBody: 'Notas de la versión en [CHANGELOG.md](https://github.com/VulnerablePlanet/prompt-classifier/blob/main/CHANGELOG.md). Incluye instaladores de escritorio (Windows, Linux, macOS) y artefactos Android (APK/AAB); los checksums están en `SHA256SUMS`.'
           releaseDraft: true
           prerelease: false
+          updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
 
   release-android:

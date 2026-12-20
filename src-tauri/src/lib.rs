@@ -98,6 +98,12 @@ pub fn run() {
     }
 
     let app = tauri::Builder::default()
+        // Actualizaciones in-app (escritorio; en móvil el plugin responde
+        // `UnsupportedOs` y la UI enlaza a Releases). El proceso permite
+        // reiniciar tras instalar y opener abre enlaces en el navegador.
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_opener::init())
         .invoke_handler(specta_builder.invoke_handler())
         .setup(|app| {
             // Nunca aborta el arranque: si la base falla, `AppBootstrap` queda en

@@ -12,25 +12,44 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CategoryDto, PromptDetailDto, SearchHitDto } from '$lib/api/bindings';
 import { setLocale } from '$lib/i18n';
 
-const api = vi.hoisted(() => ({
-  appStatus: vi.fn<() => Promise<unknown>>(),
-  appRestoreBackup: vi.fn<() => Promise<unknown>>(),
-  vaultExport: vi.fn<() => Promise<unknown>>(),
-  vaultImport: vi.fn<(payload: unknown) => Promise<unknown>>(),
-  create: vi.fn<(input: unknown) => Promise<unknown>>(),
-  search: vi.fn<(query: unknown) => Promise<unknown>>(),
-  list: vi.fn<(query: unknown) => Promise<unknown>>(),
-  get: vi.fn<(id: string) => Promise<unknown>>(),
-  update: vi.fn<(input: unknown) => Promise<unknown>>(),
-  restoreVersion: vi.fn<(input: unknown) => Promise<unknown>>(),
-  toggleFavorite: vi.fn<(id: string) => Promise<unknown>>(),
-  trash: vi.fn<(id: string) => Promise<unknown>>(),
-  restore: vi.fn<(id: string) => Promise<unknown>>(),
-  deletePermanently: vi.fn<(id: string) => Promise<unknown>>(),
-  recordUsage: vi.fn<(input: unknown) => Promise<unknown>>(),
-  categoryCreate: vi.fn<(input: unknown) => Promise<unknown>>(),
-  categories: vi.fn<() => Promise<unknown>>(),
-  tags: vi.fn<() => Promise<unknown>>(),
+type FakeDownloadEvent =
+  | { event: 'Started'; data: { contentLength?: number } }
+  | { event: 'Progress'; data: { chunkLength: number } }
+  | { event: 'Finished' };
+
+interface FakeUpdate {
+  version: string;
+  currentVersion: string;
+  date?: string;
+  body?: string;
+  downloadAndInstall: (onEvent?: (event: FakeDownloadEvent) => void) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+const { api, checkApi, relaunchApi, openUrlApi } = vi.hoisted(() => ({
+  api: {
+    appStatus: vi.fn<() => Promise<unknown>>(),
+    appRestoreBackup: vi.fn<() => Promise<unknown>>(),
+    vaultExport: vi.fn<() => Promise<unknown>>(),
+    vaultImport: vi.fn<(payload: unknown) => Promise<unknown>>(),
+    create: vi.fn<(input: unknown) => Promise<unknown>>(),
+    search: vi.fn<(query: unknown) => Promise<unknown>>(),
+    list: vi.fn<(query: unknown) => Promise<unknown>>(),
+    get: vi.fn<(id: string) => Promise<unknown>>(),
+    update: vi.fn<(input: unknown) => Promise<unknown>>(),
+    restoreVersion: vi.fn<(input: unknown) => Promise<unknown>>(),
+    toggleFavorite: vi.fn<(id: string) => Promise<unknown>>(),
+    trash: vi.fn<(id: string) => Promise<unknown>>(),
+    restore: vi.fn<(id: string) => Promise<unknown>>(),
+    deletePermanently: vi.fn<(id: string) => Promise<unknown>>(),
+    recordUsage: vi.fn<(input: unknown) => Promise<unknown>>(),
+    categoryCreate: vi.fn<(input: unknown) => Promise<unknown>>(),
+    categories: vi.fn<() => Promise<unknown>>(),
+    tags: vi.fn<() => Promise<unknown>>(),
+  },
+  checkApi: vi.fn<(options?: unknown) => Promise<FakeUpdate | null>>(),
+  relaunchApi: vi.fn<() => Promise<void>>(),
+  openUrlApi: vi.fn<(url: string) => Promise<void>>(),
 }));
 
 vi.mock('$lib/api/client', () => ({
@@ -62,6 +81,18 @@ vi.mock('$lib/api/client', () => ({
     },
     tag: { list: () => api.tags() },
   },
+}));
+
+vi.mock('@tauri-apps/plugin-updater', () => ({
+  check: (options?: unknown) => checkApi(options),
+}));
+
+vi.mock('@tauri-apps/plugin-process', () => ({
+  relaunch: () => relaunchApi(),
+}));
+
+vi.mock('@tauri-apps/plugin-opener', () => ({
+  openUrl: (url: string) => openUrlApi(url),
 }));
 
 const { default: App } = await import('./App.svelte');
@@ -114,6 +145,18 @@ function detail(id: string): PromptDetailDto {
 const ok = (value: unknown) => Promise.resolve({ ok: true, value });
 const fail = (code: string, field: string | null = null) =>
   Promise.resolve({ ok: false, error: { kind: 'validation', code, message: code, field } });
+
+function fakeUpdate(overrides: Partial<FakeUpdate> = {}): FakeUpdate {
+  return {
+    version: '0.1.2',
+    currentVersion: '0.1.1',
+    date: '2026-12-20T00:00:00Z',
+    body: 'Correcciones y mejoras',
+    downloadAndInstall: vi.fn<FakeUpdate['downloadAndInstall']>().mockResolvedValue(undefined),
+    close: vi.fn<() => Promise<void>>().mockResolvedValue(undefined),
+    ...overrides,
+  };
+}
 
 function body(): HTMLTextAreaElement {
   return screen.getByLabelText<HTMLTextAreaElement>('Prompt');
@@ -172,9 +215,13 @@ describe('App', () => {
         { id: '2', name: 'tokio', useCount: '1' },
       ]),
     );
+    checkApi.mockReset().mockResolvedValue(null);
+    relaunchApi.mockReset().mockResolvedValue(undefined);
+    openUrlApi.mockReset().mockResolvedValue(undefined);
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     setLocale('es');
   });
 
@@ -385,6 +432,120 @@ describe('App', () => {
       expect(screen.getByRole('heading', { level: 2, name: 'New prompt' })).toBeTruthy();
       expect(screen.getByText('The prompt body cannot be empty.')).toBeTruthy();
       expect(document.documentElement.lang).toBe('en');
+    });
+  });
+
+  describe('actualizaciones', () => {
+    it('al iniciar avisa de una versión nueva sin instalarla y permite descartar el aviso', async () => {
+      const update = fakeUpdate();
+      checkApi.mockResolvedValue(update);
+      render(App);
+      await waitCategoriesLoaded();
+
+      expect(await screen.findByText('Nueva versión 0.1.2 disponible.')).toBeTruthy();
+      expect(update.downloadAndInstall).not.toHaveBeenCalled();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Ver actualización' }));
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Actualizaciones' }));
+
+      await fireEvent.click(
+        screen.getByRole('button', { name: 'Descartar aviso de actualización' }),
+      );
+      expect(screen.queryByText('Nueva versión 0.1.2 disponible.')).toBeNull();
+      expect(screen.getByText('Nueva versión 0.1.2 disponible (actual 0.1.1).')).toBeTruthy();
+    });
+
+    it('busca manualmente, descarga con progreso y reinicia solo tras confirmar', async () => {
+      localStorage.setItem('promptvault.updates.auto', '0');
+      let finishDownload!: () => void;
+      const downloadFinished = new Promise<void>((resolve) => {
+        finishDownload = resolve;
+      });
+      const update = fakeUpdate({
+        downloadAndInstall: vi.fn<FakeUpdate['downloadAndInstall']>(async (onEvent) => {
+          onEvent?.({ event: 'Started', data: { contentLength: 1000 } });
+          onEvent?.({ event: 'Progress', data: { chunkLength: 250 } });
+          await downloadFinished;
+          onEvent?.({ event: 'Finished' });
+        }),
+      });
+      checkApi.mockResolvedValue(update);
+      render(App);
+      await waitCategoriesLoaded();
+      expect(checkApi).not.toHaveBeenCalled();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Buscar actualizaciones' }));
+      await screen.findByText('Nueva versión 0.1.2 disponible (actual 0.1.1).');
+      expect(screen.getByText('Correcciones y mejoras')).toBeTruthy();
+      expect(update.downloadAndInstall).not.toHaveBeenCalled();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Descargar e instalar' }));
+      const progressbar = await screen.findByRole('progressbar', {
+        name: 'Progreso de la descarga',
+      });
+      expect(progressbar.getAttribute('aria-valuenow')).toBe('25');
+      expect(screen.getByText('Descargando actualización… 25%')).toBeTruthy();
+      expect(relaunchApi).not.toHaveBeenCalled();
+
+      finishDownload();
+      const restartBtn = await screen.findByRole('button', { name: 'Reiniciar ahora' });
+      expect(update.downloadAndInstall).toHaveBeenCalledTimes(1);
+      expect(relaunchApi).not.toHaveBeenCalled();
+
+      await fireEvent.click(restartBtn);
+      await waitFor(() => expect(relaunchApi).toHaveBeenCalledTimes(1));
+    });
+
+    it('informa cuando ya está al día y expone errores de comprobación', async () => {
+      localStorage.setItem('promptvault.updates.auto', '0');
+      render(App);
+      await waitCategoriesLoaded();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Buscar actualizaciones' }));
+      await screen.findByText('Ya tienes la última versión disponible.');
+
+      checkApi.mockRejectedValueOnce(new Error('sin conexión'));
+      await fireEvent.click(screen.getByRole('button', { name: 'Buscar actualizaciones' }));
+      await screen.findByText(
+        'No se pudo comprobar si hay actualizaciones. Revisa tu conexión e inténtalo de nuevo.',
+      );
+      expect(screen.queryByText(/Nueva versión/)).toBeNull();
+    });
+
+    it('permite desactivar la búsqueda automática al iniciar', async () => {
+      render(App);
+      await waitCategoriesLoaded();
+
+      const checkbox = screen.getByRole<HTMLInputElement>('checkbox', {
+        name: 'Buscar actualizaciones automáticamente al iniciar',
+      });
+      expect(checkbox.checked).toBe(true);
+      await fireEvent.click(checkbox);
+      expect(checkbox.checked).toBe(false);
+      expect(localStorage.getItem('promptvault.updates.auto')).toBe('0');
+      await waitFor(() => expect(checkApi).toHaveBeenCalledTimes(1));
+    });
+
+    it('en Android no ofrece updater y enlaza a GitHub Releases', async () => {
+      vi.stubEnv('TAURI_ENV_PLATFORM', 'android');
+      render(App);
+      await waitCategoriesLoaded();
+
+      expect(checkApi).not.toHaveBeenCalled();
+      expect(screen.queryByRole('button', { name: 'Buscar actualizaciones' })).toBeNull();
+      expect(screen.queryByRole('checkbox')).toBeNull();
+      expect(
+        screen.getByText(
+          'Las actualizaciones automáticas están disponibles solo en escritorio. En Android, descarga la última versión desde GitHub Releases.',
+        ),
+      ).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Ver releases en GitHub' }));
+      await waitFor(() =>
+        expect(openUrlApi).toHaveBeenCalledWith(
+          'https://github.com/VulnerablePlanet/prompt-classifier/releases/latest',
+        ),
+      );
     });
   });
 });

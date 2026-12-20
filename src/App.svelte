@@ -1,15 +1,17 @@
 <script lang="ts">
   import { api } from '$lib/api/client';
   import type { AppError, AppStatusDto, PromptDetailDto, VaultExportDto } from '$lib/api/bindings';
-  import { getLocale, LOCALES, setLocale, t, tc, type Locale } from '$lib/i18n';
+  import { formatDate, getLocale, LOCALES, setLocale, t, tc, type Locale } from '$lib/i18n';
   import { createSearchStore } from '$lib/stores/search.svelte';
   import { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
+  import { createUpdateStore } from '$lib/stores/update.svelte';
   import PromptCard from '$lib/components/PromptCard.svelte';
   import PromptDetail from '$lib/components/PromptDetail.svelte';
   import { onDestroy, onMount } from 'svelte';
 
   const search = createSearchStore();
   const taxonomy = createTaxonomyStore();
+  const updates = createUpdateStore();
 
   let appStatus = $state<AppStatusDto | null>(null);
   let recovering = $state(false);
@@ -72,6 +74,8 @@
         return;
       }
     }
+    // Aviso de actualización al iniciar: no bloquea la carga ni instala nada.
+    void updates.startup();
     await Promise.all([taxonomy.load(), search.run()]);
   }
 
@@ -103,7 +107,37 @@
     clearTimeout(toastTimer);
     search.dispose();
     taxonomy.dispose();
+    updates.dispose();
   });
+
+  /** Lleva el foco a la sección de actualizaciones desde el aviso de inicio. */
+  function revealUpdates(): void {
+    const heading = document.getElementById('updates-heading');
+    if (typeof heading?.scrollIntoView === 'function') {
+      heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    heading?.focus({ preventScroll: true });
+  }
+
+  function formatBytes(bytes: number): string {
+    let value = bytes;
+    let unit = 'B';
+    for (const next of ['KB', 'MB', 'GB']) {
+      if (value < 1024) break;
+      value /= 1024;
+      unit = next;
+    }
+    const digits = unit === 'B' || value >= 100 ? 0 : 1;
+    return `${value.toFixed(digits)} ${unit}`;
+  }
+
+  function downloadStatusText(): string {
+    const { percent, downloaded } = updates.progress;
+    if (percent !== null) {
+      return t('ui.updates_downloading_percent', { percent });
+    }
+    return t('ui.updates_downloading_bytes', { downloaded: formatBytes(downloaded) });
+  }
 
   function showOkToast(key: string, params?: Record<string, string | number>): void {
     toast = { kind: 'ok', key, params };
@@ -449,6 +483,28 @@
     </div>
   </header>
 
+  {#if updates.notify && updates.notice}
+    <section class="panel update-notice" aria-labelledby="update-notice-heading">
+      <div>
+        <h2 id="update-notice-heading">{t('ui.updates_notice_heading')}</h2>
+        <p>{t('ui.updates_notice', { version: updates.notice.version })}</p>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-secondary" onclick={revealUpdates}>
+          {t('ui.updates_view')}
+        </button>
+        <button
+          type="button"
+          class="btn btn-secondary"
+          aria-label={t('ui.updates_dismiss_notice')}
+          onclick={() => updates.dismissNotice()}
+        >
+          {t('ui.cancel')}
+        </button>
+      </div>
+    </section>
+  {/if}
+
   {#if appStatus && !appStatus.ready}
     <section class="panel recovery-panel" role="alert" aria-labelledby="recovery-title">
       <h2 id="recovery-title">{t('ui.recovery_title')}</h2>
@@ -767,6 +823,136 @@
           </div>
         </div>
       </section>
+
+      <section class="panel updates-panel" aria-labelledby="updates-heading">
+        <h2 id="updates-heading" tabindex="-1">{t('ui.updates_heading')}</h2>
+        {#if updates.supported}
+          <p class="field-hint">{t('ui.updates_description')}</p>
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={updates.autoCheck}
+              onchange={(event) => updates.setAutoCheck(event.currentTarget.checked)}
+            />
+            <span>{t('ui.updates_auto_label')}</span>
+          </label>
+          <div class="actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              aria-busy={updates.phase === 'checking'}
+              disabled={updates.phase === 'checking' ||
+                updates.phase === 'downloading' ||
+                updates.phase === 'installing'}
+              onclick={() => void updates.checkNow()}
+            >
+              {t('ui.updates_check_btn')}
+            </button>
+          </div>
+
+          <div class="update-status" aria-live="polite">
+            {#if updates.phase === 'idle'}
+              <p class="field-hint">{t('ui.updates_idle')}</p>
+            {:else if updates.phase === 'checking'}
+              <p>{t('ui.updates_checking')}</p>
+            {:else if updates.phase === 'up-to-date'}
+              <p>{t('ui.updates_up_to_date')}</p>
+            {:else if updates.phase === 'error' && !updates.notice}
+              <p class="field-error">{t(updates.errorKey ?? 'unexpected')}</p>
+            {/if}
+
+            {#if updates.notice}
+              <div class="update-card">
+                <p class="update-version">
+                  {t('ui.updates_available', {
+                    version: updates.notice.version,
+                    currentVersion: updates.notice.currentVersion,
+                  })}
+                </p>
+                {#if updates.notice.date}
+                  <p class="field-hint">
+                    {t('ui.updates_released', { date: formatDate(updates.notice.date) })}
+                  </p>
+                {/if}
+                {#if updates.notice.body}
+                  <p class="update-notes">{updates.notice.body}</p>
+                {/if}
+
+                {#if updates.phase === 'downloading'}
+                  <p>{downloadStatusText()}</p>
+                  <div
+                    class="progress"
+                    role="progressbar"
+                    aria-label={t('ui.updates_progress_label')}
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow={updates.progress.percent ?? undefined}
+                    aria-valuetext={downloadStatusText()}
+                  >
+                    <div
+                      class="progress-bar"
+                      class:indeterminate={updates.progress.percent === null}
+                      style={updates.progress.percent !== null
+                        ? `width: ${updates.progress.percent}%`
+                        : undefined}
+                    ></div>
+                  </div>
+                {:else if updates.phase === 'installing'}
+                  <p>{t('ui.updates_installing')}</p>
+                {:else if updates.phase === 'available'}
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      onclick={() => void updates.install()}
+                    >
+                      {t('ui.updates_install_btn')}
+                    </button>
+                  </div>
+                {:else if updates.phase === 'error'}
+                  <p class="field-error">{t(updates.errorKey ?? 'unexpected')}</p>
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      onclick={() => void updates.install()}
+                    >
+                      {t('ui.updates_install_btn')}
+                    </button>
+                  </div>
+                {:else if updates.phase === 'restart'}
+                  <p>
+                    {t('ui.updates_restart', { version: updates.notice.version })}
+                  </p>
+                  {#if updates.errorKey}
+                    <p class="field-error">{t(updates.errorKey)}</p>
+                  {/if}
+                  <div class="actions">
+                    <button
+                      type="button"
+                      class="btn btn-primary"
+                      onclick={() => void updates.restart()}
+                    >
+                      {t('ui.updates_restart_btn')}
+                    </button>
+                  </div>
+                {/if}
+              </div>
+            {/if}
+          </div>
+        {:else}
+          <p class="field-hint">{t('ui.updates_mobile_unavailable')}</p>
+          <div class="actions">
+            <button
+              type="button"
+              class="btn btn-secondary"
+              onclick={() => void updates.openReleases()}
+            >
+              {t('ui.updates_open_releases')}
+            </button>
+          </div>
+        {/if}
+      </section>
     </main>
   {/if}
 
@@ -843,6 +1029,100 @@
   h2 {
     margin: 0 0 var(--space-4);
     font-size: var(--text-lg);
+  }
+  .update-notice {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-3);
+    margin-block-end: var(--space-6);
+    border-color: var(--color-accent);
+    background: var(--color-accent-soft);
+  }
+  .update-notice h2 {
+    margin: 0 0 var(--space-1);
+  }
+  .update-notice p {
+    margin: 0;
+  }
+  .updates-panel {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .updates-panel h2:focus-visible {
+    outline: 2px solid var(--color-accent);
+    outline-offset: 2px;
+    border-radius: var(--radius-sm);
+  }
+  .checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+  }
+  .checkbox-row input {
+    accent-color: var(--color-accent);
+  }
+  .update-status {
+    display: grid;
+    gap: var(--space-3);
+  }
+  .update-status p {
+    margin: 0;
+  }
+  .update-card {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+  }
+  .update-version {
+    font-weight: 600;
+  }
+  .update-notes {
+    max-height: 12rem;
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+  .progress {
+    height: 0.5rem;
+    overflow: hidden;
+    border-radius: var(--radius-sm);
+    background: var(--color-border);
+  }
+  .progress-bar {
+    height: 100%;
+    border-radius: inherit;
+    background: var(--color-accent);
+    transition: width var(--duration-base) var(--ease-standard);
+  }
+  .progress-bar.indeterminate {
+    width: 35%;
+    animation: progress-indeterminate 1.2s ease-in-out infinite;
+  }
+  @keyframes progress-indeterminate {
+    from {
+      transform: translateX(-100%);
+    }
+    to {
+      transform: translateX(300%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .progress-bar {
+      transition: none;
+    }
+    .progress-bar.indeterminate {
+      width: 100%;
+      animation: none;
+      opacity: 0.5;
+    }
   }
 
   .editor,
