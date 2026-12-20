@@ -80,3 +80,9 @@ Los workflows en `.github/workflows/` automatizan la verificación y publicació
 
 1. `ci.yml`: ejecuta `frontend`, `rust` (Linux y Windows), `bindings` y `android` en cada push/PR a `main`.
 2. `release.yml`: al crear un tag `v*` (por ejemplo `v0.1.0`), valida todas las pruebas y genera un **borrador (Draft) de GitHub Release** con instaladores de escritorio (Windows `.msi`/`.exe`, Linux `.AppImage`/`.deb`, macOS `.dmg`) y artefactos Android (`.apk` y `.aab`).
+
+Antes de publicar el borrador: actualiza `CHANGELOG.md` con la versión correspondiente, adjunta un archivo `SHA256SUMS` generado a partir de los assets y revisa las notas de la release.
+
+## Changelog
+
+Los cambios por versión se documentan en [CHANGELOG.md](CHANGELOG.md).

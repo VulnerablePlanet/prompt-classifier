@@ -88,7 +88,7 @@ jobs:
         with:
           tagName: ${{ inputs.tag || github.ref_name }}
           releaseName: 'PromptVault ${{ inputs.tag || github.ref_name }}'
-          releaseBody: 'Instaladores de escritorio (Windows, Linux, macOS) y artefactos Android (APK/AAB). Consulta CHANGELOG o commits incluidos.'
+          releaseBody: 'Notas de la versión en [CHANGELOG.md](https://github.com/VulnerablePlanet/prompt-classifier/blob/main/CHANGELOG.md). Incluye instaladores de escritorio (Windows, Linux, macOS) y artefactos Android (APK/AAB); los checksums están en `SHA256SUMS`.'
           releaseDraft: true
           prerelease: false
           args: ${{ matrix.args }}
