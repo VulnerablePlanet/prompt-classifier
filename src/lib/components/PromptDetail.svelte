@@ -1,6 +1,11 @@
 <script lang="ts">
-  import type { AppError, CategoryDto, PromptDetailDto } from '$lib/api/bindings';
+  import { onDestroy, onMount } from 'svelte';
+  import type { AppError, CategoryDto, PromptDetailDto, PromptVersionDto } from '$lib/api/bindings';
+  import { extractVariables } from '$lib/domain/variables';
+  import { diffLines, diffStats, versionKindKey, type DiffLine } from '$lib/domain/version-diff';
   import { formatDate, t, tc } from '$lib/i18n';
+  import Icon from './Icon.svelte';
+  import VariableFillDialog from './VariableFillDialog.svelte';
 
   let {
     detail,
@@ -21,7 +26,7 @@
     categoryLabels: Readonly<Record<string, string>>;
     busy?: boolean;
     onClose: () => void;
-    onCopy: (detail: PromptDetailDto) => Promise<void>;
+    onCopy: (detail: PromptDetailDto, body: string) => Promise<void>;
     onToggleFavorite: (id: string) => Promise<void>;
     onSaveEdit: (payload: {
       id: string;
@@ -37,6 +42,8 @@
     onDeleteForever: (id: string) => Promise<void>;
   } = $props();
 
+  const DIFF_PREVIEW_LINES = 400;
+
   let editing = $state(false);
   let editTitle = $state('');
   let editBody = $state('');
@@ -46,6 +53,16 @@
   let editBodyError = $state<string | null>(null);
   let editTitleError = $state<string | null>(null);
   let editTagsError = $state<string | null>(null);
+
+  let fillOpen = $state(false);
+  let openDiff = $state<Record<string, boolean>>({});
+  let dialog = $state<HTMLDivElement>();
+
+  let variables = $derived(extractVariables(detail.body));
+
+  function placeholder(name: string): string {
+    return `{{${name}}}`;
+  }
 
   function startEdit(): void {
     editTitle = detail.title;
@@ -102,6 +119,55 @@
       editTagsError = error.code;
     }
   }
+
+  function copyNow(): void {
+    if (variables.length > 0) {
+      fillOpen = true;
+      return;
+    }
+    void onCopy(detail, detail.body);
+  }
+
+  function previousVersion(version: PromptVersionDto): PromptVersionDto | null {
+    const number = Number(version.versionNumber);
+    if (!Number.isFinite(number)) return null;
+    return (
+      detail.versions.find((candidate) => Number(candidate.versionNumber) === number - 1) ?? null
+    );
+  }
+
+  function diffFor(version: PromptVersionDto): {
+    previous: PromptVersionDto;
+    lines: DiffLine[];
+    stats: { added: number; removed: number };
+  } | null {
+    const previous = previousVersion(version);
+    if (!previous) return null;
+    const lines = diffLines(previous.body, version.body);
+    return { previous, lines, stats: diffStats(lines) };
+  }
+
+  function toggleDiff(versionNumber: string): void {
+    openDiff = { ...openDiff, [versionNumber]: !openDiff[versionNumber] };
+  }
+
+  function onWindowKeydown(event: KeyboardEvent): void {
+    if (event.key !== 'Escape') return;
+    if (fillOpen) {
+      fillOpen = false;
+      return;
+    }
+    onClose();
+  }
+
+  onMount(() => {
+    dialog?.focus();
+    window.addEventListener('keydown', onWindowKeydown);
+  });
+
+  onDestroy(() => {
+    window.removeEventListener('keydown', onWindowKeydown);
+  });
 </script>
 
 <div class="detail-backdrop" role="presentation">
@@ -111,9 +177,11 @@
     aria-modal="true"
     aria-labelledby="detail-title"
     tabindex="-1"
+    bind:this={dialog}
   >
     <header class="detail-header">
-      <div>
+      <div class="detail-heading">
+        <p class="eyebrow">{t('ui.detail_heading')}</p>
         <h2 id="detail-title">
           {#if detail.isFavorite}<span class="favorite" aria-hidden="true">★ </span>{/if}
           {detail.title}
@@ -129,8 +197,8 @@
           {/if}
         </p>
       </div>
-      <button type="button" class="btn btn-secondary" onclick={onClose}>
-        {t('ui.close_detail')}
+      <button type="button" class="icon-btn" aria-label={t('ui.close_detail')} onclick={onClose}>
+        <Icon name="close" size={18} />
       </button>
     </header>
 
@@ -143,7 +211,7 @@
     {/if}
 
     {#if editing}
-      <form class="editor" novalidate onsubmit={(e) => void submitEdit(e)}>
+      <form class="editor" novalidate onsubmit={(event) => void submitEdit(event)}>
         <div class="field">
           <label class="field-label" for="edit-title">{t('ui.title_label')}</label>
           <input
@@ -162,8 +230,8 @@
           <label class="field-label" for="edit-body">{t('ui.body_label')}</label>
           <textarea
             id="edit-body"
-            class="control"
-            rows="7"
+            class="control edit-body"
+            rows="8"
             aria-required="true"
             aria-invalid={editBodyError !== null}
             bind:value={editBody}
@@ -209,7 +277,7 @@
           />
         </div>
 
-        <div class="detail-actions">
+        <div class="action-bar">
           <button type="submit" class="btn btn-primary" disabled={busy}>
             {t('ui.save_changes')}
           </button>
@@ -224,16 +292,27 @@
         </div>
       </form>
     {:else}
+      {#if variables.length > 0}
+        <div class="variables-box">
+          <div class="variables-head">
+            <span class="field-label">{t('ui.variables_detected')}</span>
+            <span class="badge">{t('ui.variables_label')}</span>
+          </div>
+          <div class="variables-list">
+            {#each variables as name (name)}
+              <span class="tag-pill mono">{placeholder(name)}</span>
+            {/each}
+          </div>
+          <p class="field-hint">{t('ui.variables_hint')}</p>
+        </div>
+      {/if}
+
       <pre class="prompt-body">{detail.body}</pre>
 
-      <div class="detail-actions">
-        <button
-          type="button"
-          class="btn btn-primary"
-          disabled={busy}
-          onclick={() => void onCopy(detail)}
-        >
-          {t('ui.copy')}
+      <div class="action-bar">
+        <button type="button" class="btn btn-primary copy-button" disabled={busy} onclick={copyNow}>
+          <Icon name="copy" size={16} />
+          <span>{t('ui.copy_prompt')}</span>
         </button>
         <button
           type="button"
@@ -241,11 +320,13 @@
           disabled={busy}
           onclick={() => void onToggleFavorite(detail.id)}
         >
-          {detail.isFavorite ? t('ui.favorite_remove') : t('ui.favorite_add')}
+          <Icon name="star" size={15} filled={detail.isFavorite} />
+          <span>{detail.isFavorite ? t('ui.favorite_remove') : t('ui.favorite_add')}</span>
         </button>
         {#if detail.status === 'active'}
           <button type="button" class="btn btn-secondary" disabled={busy} onclick={startEdit}>
-            {t('ui.edit')}
+            <Icon name="edit" size={15} />
+            <span>{t('ui.edit')}</span>
           </button>
           <button
             type="button"
@@ -253,7 +334,8 @@
             disabled={busy}
             onclick={() => void onTrash(detail.id)}
           >
-            {t('ui.move_to_trash')}
+            <Icon name="trash" size={15} />
+            <span>{t('ui.move_to_trash')}</span>
           </button>
         {:else}
           <button
@@ -262,7 +344,8 @@
             disabled={busy}
             onclick={() => void onRestorePrompt(detail.id)}
           >
-            {t('ui.restore_prompt')}
+            <Icon name="restore" size={15} />
+            <span>{t('ui.restore_prompt')}</span>
           </button>
           <button
             type="button"
@@ -270,7 +353,8 @@
             disabled={busy}
             onclick={() => void onDeleteForever(detail.id)}
           >
-            {t('ui.delete_forever')}
+            <Icon name="trash" size={15} />
+            <span>{t('ui.delete_forever')}</span>
           </button>
         {/if}
       </div>
@@ -280,26 +364,80 @@
           <h3 id="versions-heading">{t('ui.versions_heading')}</h3>
           <ul class="version-list">
             {#each detail.versions as version (version.versionNumber)}
+              {@const kindKey = versionKindKey(version.changeKind)}
+              {@const diff = diffFor(version)}
+              {@const expanded = openDiff[version.versionNumber] === true}
               <li class="version-item">
                 <div class="version-top">
-                  <strong
-                    >{t('ui.version_badge', { version: version.versionNumber })} ·
-                    {version.title}</strong
-                  >
+                  <div class="version-labels">
+                    <strong>{t('ui.version_badge', { version: version.versionNumber })}</strong>
+                    {#if kindKey}
+                      <span class="badge">{t(kindKey)}</span>
+                    {/if}
+                    {#if version.versionNumber === detail.currentVersionNumber}
+                      <span class="badge current-badge">{t('ui.version_current')}</span>
+                    {/if}
+                  </div>
                   <time datetime={version.createdAt}>{formatDate(version.createdAt)}</time>
                 </div>
+                <p class="version-title">{version.title}</p>
                 {#if version.editorNote}
                   <p class="version-note">{version.editorNote}</p>
                 {/if}
-                {#if detail.status === 'active' && version.versionNumber !== detail.currentVersionNumber}
-                  <button
-                    type="button"
-                    class="btn-compact"
-                    disabled={busy}
-                    onclick={() => void onRestoreVersion(detail.id, version.versionNumber)}
-                  >
-                    {t('ui.restore_version')}
-                  </button>
+                <div class="version-actions">
+                  {#if detail.status === 'active' && version.versionNumber !== detail.currentVersionNumber}
+                    <button
+                      type="button"
+                      class="btn btn-secondary btn-sm"
+                      disabled={busy}
+                      onclick={() => void onRestoreVersion(detail.id, version.versionNumber)}
+                    >
+                      {t('ui.restore_version')}
+                    </button>
+                  {/if}
+                  {#if diff}
+                    <button
+                      type="button"
+                      class="link-btn"
+                      aria-expanded={expanded}
+                      onclick={() => toggleDiff(version.versionNumber)}
+                    >
+                      {expanded ? t('ui.version_diff_hide') : t('ui.version_diff_show')}
+                    </button>
+                  {/if}
+                </div>
+
+                {#if expanded && diff}
+                  <div class="version-diff">
+                    <p class="diff-summary">
+                      <span
+                        >{t('ui.version_diff_title', {
+                          version: diff.previous.versionNumber,
+                        })}</span
+                      >
+                      <span class="diff-stats">{t('ui.version_diff_stats', diff.stats)}</span>
+                    </p>
+                    <ol class="diff-lines">
+                      {#each diff.lines.slice(0, DIFF_PREVIEW_LINES) as line, index (index)}
+                        <li class="diff-line" data-type={line.type}>
+                          <span class="diff-marker" aria-hidden="true">
+                            {line.type === 'added' ? '+' : line.type === 'removed' ? '−' : ' '}
+                          </span>
+                          {#if line.type === 'added'}
+                            <span class="visually-hidden">{t('ui.version_diff_added')}</span>
+                          {:else if line.type === 'removed'}
+                            <span class="visually-hidden">{t('ui.version_diff_removed')}</span>
+                          {/if}
+                          <span class="diff-text">{line.text.length > 0 ? line.text : ' '}</span>
+                        </li>
+                      {/each}
+                    </ol>
+                    {#if diff.lines.length > DIFF_PREVIEW_LINES}
+                      <p class="field-hint">
+                        {t('ui.version_diff_truncated', { count: DIFF_PREVIEW_LINES })}
+                      </p>
+                    {/if}
+                  </div>
                 {/if}
               </li>
             {/each}
@@ -310,132 +448,309 @@
   </div>
 </div>
 
+{#if fillOpen}
+  <VariableFillDialog
+    {variables}
+    template={detail.body}
+    {busy}
+    onCancel={() => (fillOpen = false)}
+    onCopy={(compiled: string) => {
+      fillOpen = false;
+      void onCopy(detail, compiled);
+    }}
+  />
+{/if}
+
 <style>
   .detail-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 20;
+    z-index: var(--z-overlay);
     display: grid;
     place-items: center;
     padding: var(--space-4);
-    background: rgb(0 0 0 / 55%);
+    background: var(--color-overlay);
     overflow-y: auto;
   }
+
   .detail-dialog {
-    width: min(100%, 46rem);
+    display: grid;
+    gap: var(--space-4);
+    width: min(100%, 48rem);
     max-height: 90dvh;
     overflow-y: auto;
     padding: var(--space-5);
     border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-md);
+    border-radius: var(--radius-lg);
     background: var(--color-bg);
     box-shadow: var(--shadow-overlay);
-    display: grid;
-    gap: var(--space-4);
   }
+
   .detail-header {
     display: flex;
-    flex-wrap: wrap;
-    justify-content: space-between;
     align-items: flex-start;
+    justify-content: space-between;
     gap: var(--space-3);
   }
+
+  .detail-heading {
+    min-width: 0;
+  }
+
   .detail-header h2 {
-    margin: 0;
-    font-size: var(--text-lg);
+    margin: var(--space-1) 0 0;
+    font-size: var(--text-xl);
     overflow-wrap: anywhere;
   }
+
   .detail-meta {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    margin: var(--space-1) 0 0;
+    gap: var(--space-1) var(--space-3);
+    margin: var(--space-2) 0 0;
     font-size: var(--text-xs);
     color: var(--color-text-muted);
   }
+
   .favorite {
     color: var(--color-favorite);
   }
+
   .detail-tags {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1);
   }
-  .tag-pill {
-    padding: 0.15rem var(--space-2);
-    border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
-    background: var(--color-surface);
-    font-size: var(--text-xs);
-  }
+
   .prompt-body {
     margin: 0;
     padding: var(--space-4);
     border: 1px solid var(--color-border);
-    border-radius: var(--radius-sm);
+    border-radius: var(--radius-md);
     background: var(--color-surface);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
-    font-family: inherit;
+    font-family: var(--font-mono);
     font-size: var(--text-sm);
+    line-height: 1.6;
   }
-  .detail-actions {
+
+  .variables-box {
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-3);
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-md);
+    background: var(--color-accent-soft);
+  }
+
+  .variables-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+  }
+
+  .variables-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .variables-box .field-hint {
+    color: var(--color-on-accent-soft);
+  }
+
+  .action-bar {
+    position: sticky;
+    bottom: calc(-1 * var(--space-5));
+    z-index: 1;
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-2);
+    padding: var(--space-3) 0;
+    border-top: 1px solid var(--color-border);
+    background: var(--color-bg);
   }
+
+  .copy-button {
+    min-width: 12rem;
+  }
+
   .editor {
     display: grid;
     gap: var(--space-3);
   }
+
+  .edit-body {
+    min-height: 10rem;
+    font-family: var(--font-mono);
+    font-size: var(--text-sm);
+  }
+
   .field-row {
     display: grid;
     gap: var(--space-3);
   }
+
   @media (min-width: 40rem) {
     .field-row {
       grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
     }
   }
+
   .versions h3 {
     margin: 0 0 var(--space-2);
     font-size: var(--text-base);
   }
+
   .version-list {
+    display: grid;
+    gap: var(--space-2);
     margin: 0;
     padding: 0;
     list-style: none;
-    display: grid;
-    gap: var(--space-2);
   }
+
   .version-item {
+    display: grid;
+    gap: var(--space-1);
     padding: var(--space-3);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
-    display: grid;
-    gap: var(--space-1);
+    background: var(--color-surface);
   }
+
   .version-top {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
     font-size: var(--text-sm);
   }
+
+  .version-labels {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1);
+  }
+
+  .current-badge {
+    background: var(--color-success-soft);
+    color: var(--color-on-success-soft);
+  }
+
+  .version-title {
+    margin: 0;
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+
   .version-top time,
   .version-note {
     margin: 0;
     font-size: var(--text-xs);
     color: var(--color-text-muted);
   }
-  .btn-compact {
-    justify-self: start;
-    min-height: 2rem;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--color-border-strong);
+
+  .version-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    margin-top: var(--space-1);
+  }
+
+  .version-diff {
+    margin-top: var(--space-2);
+    border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
-    background: transparent;
+    overflow: hidden;
+  }
+
+  .diff-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--space-2);
+    margin: 0;
+    padding: var(--space-2) var(--space-3);
+    border-bottom: 1px solid var(--color-border);
+    background: var(--color-surface-muted);
     font-size: var(--text-xs);
-    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .diff-stats {
+    font-family: var(--font-mono);
+  }
+
+  .diff-lines {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-family: var(--font-mono);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
+
+  .diff-line {
+    display: flex;
+    gap: var(--space-2);
+    padding: 0 var(--space-3);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .diff-line[data-type='added'] {
+    background: var(--color-added-soft);
+    color: var(--color-added);
+  }
+
+  .diff-line[data-type='removed'] {
+    background: var(--color-removed-soft);
+    color: var(--color-removed);
+  }
+
+  .diff-marker {
+    flex: none;
+    width: 1ch;
+    text-align: center;
+  }
+
+  .diff-text {
+    min-width: 0;
+  }
+
+  @media (max-width: 48rem) {
+    .detail-backdrop {
+      display: block;
+      padding: 0;
+      overflow: hidden;
+    }
+
+    .detail-dialog {
+      width: 100%;
+      height: 100dvh;
+      max-height: none;
+      padding: calc(var(--space-4) + var(--safe-top)) var(--space-4) 0;
+      padding-left: calc(var(--space-4) + var(--safe-left));
+      padding-right: calc(var(--space-4) + var(--safe-right));
+      border: none;
+      border-radius: 0;
+    }
+
+    .action-bar {
+      bottom: 0;
+      padding-bottom: calc(var(--space-3) + var(--safe-bottom));
+    }
+
+    .copy-button {
+      flex: 1 1 100%;
+    }
   }
 </style>

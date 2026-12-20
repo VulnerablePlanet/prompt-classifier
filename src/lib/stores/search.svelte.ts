@@ -148,6 +148,21 @@ export function createSearchStore() {
     }, DEBOUNCE_MS);
   }
 
+  /** Aplica una búsqueda guardada de una vez: un solo fetch, sin carrera. */
+  function apply(filters: {
+    text: string;
+    categoryId: string | null;
+    favoritesOnly: boolean;
+    trashedOnly: boolean;
+  }): void {
+    clearTimeout(debounce);
+    text = filters.text;
+    categoryId = filters.categoryId;
+    favoritesOnly = filters.favoritesOnly;
+    trashedOnly = filters.trashedOnly;
+    void run();
+  }
+
   function dispose(): void {
     disposed = true;
     clearTimeout(debounce);
@@ -204,6 +219,7 @@ export function createSearchStore() {
       return moreErrorCode;
     },
     run,
+    apply,
     loadMore,
     dispose,
   };

@@ -1,55 +1,70 @@
 /*
- * Design tokens y estilos base compartidos.
+ * PromptVault — sistema de diseño (ADR-038).
  *
- * La paleta es la de siempre (azul de matiz 255, grises neutros, resaltado
- * amarillo 95, rojo 25); lo que cambia es que vive en un solo lugar, tiene
- * contrapartida oscura y cumple contraste WCAG 2.2 AA:
- *   - texto ≥ 4.5:1 sobre su fondo;
- *   - bordes de controles y anillo de foco ≥ 3:1 (1.4.11).
- * Los componentes consumen tokens, nunca colores literales.
+ * Formal, sobrio y móvil primero. Todos los componentes consumen tokens; no
+ * hay colores literales fuera de este archivo. La paleta cumple contraste
+ * WCAG 2.2 AA en claro y oscuro:
+ *   - texto ≥ 4.5:1 sobre su superficie;
+ *   - bordes de controles y anillo de foco ≥ 3:1 (1.4.11);
+ *   - objetivos táctiles de 44 px (--control-height) en móvil.
  */
 :root {
-  font-family:
-    system-ui,
-    -apple-system,
-    'Segoe UI',
-    sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono:
+    ui-monospace, 'SFMono-Regular', 'Cascadia Code', 'Segoe UI Mono', Consolas, monospace;
+
   color-scheme: light dark;
+  font-family: var(--font-sans);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   line-height: 1.5;
 
-  /* Color — superficies y texto */
-  --color-bg: Canvas;
-  --color-text: CanvasText;
-  --color-text-muted: oklch(47% 0 0);
-  --color-surface: oklch(96.5% 0 0);
-  --color-border: oklch(50% 0 0 / 0.22);
-  --color-border-strong: oklch(60% 0 0);
+  /* Color — superficies y texto (tema claro) */
+  --color-bg: oklch(98.4% 0.004 255);
+  --color-bg-subtle: oklch(95.8% 0.006 255);
+  --color-surface: oklch(100% 0 0);
+  --color-surface-raised: oklch(100% 0 0);
+  --color-surface-muted: oklch(96.5% 0.005 255);
+  --color-text: oklch(22% 0.02 260);
+  --color-text-muted: oklch(46% 0.02 260);
+  --color-text-subtle: oklch(54% 0.015 260);
+  --color-border: oklch(89% 0.008 255);
+  --color-border-strong: oklch(62% 0.02 255);
+  --color-overlay: rgb(15 23 42 / 58%);
 
   /* Color — acento (acción primaria y foco) */
-  --color-accent: oklch(52% 0.2 255);
-  --color-accent-hover: oklch(46% 0.2 255);
+  --color-accent: oklch(47% 0.18 265);
+  --color-accent-hover: oklch(41% 0.18 265);
   --color-on-accent: oklch(100% 0 0);
-  --color-accent-soft: oklch(93% 0.04 255);
-  --color-on-accent-soft: oklch(38% 0.17 255);
-  --color-focus: oklch(55% 0.2 255);
+  --color-accent-soft: oklch(95% 0.03 265);
+  --color-on-accent-soft: oklch(36% 0.15 265);
+  --color-focus: oklch(55% 0.2 265);
 
   /* Color — estados */
-  --color-danger: oklch(52% 0.2 25);
+  --color-danger: oklch(49% 0.2 25);
+  --color-danger-hover: oklch(43% 0.2 25);
   --color-on-danger: oklch(100% 0 0);
   /* Texto y bordes de error sobre el fondo de la página (no sobre el aviso). */
-  --color-danger-text: oklch(52% 0.2 25);
+  --color-danger-text: oklch(47% 0.2 25);
+  --color-danger-soft: oklch(96% 0.03 25);
+  --color-success: oklch(44% 0.12 155);
+  --color-success-soft: oklch(95% 0.04 155);
+  --color-on-success-soft: oklch(34% 0.09 155);
   --color-mark-bg: oklch(90% 0.14 95);
   --color-mark-text: oklch(22% 0 0);
-  --color-favorite: oklch(60% 0.16 75);
+  --color-favorite: oklch(58% 0.16 75);
+  --color-added: oklch(42% 0.13 155);
+  --color-added-soft: oklch(95% 0.045 155);
+  --color-removed: oklch(48% 0.19 25);
+  --color-removed-soft: oklch(96% 0.03 25);
 
   /* Tipografía */
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
-  --text-lg: 1.25rem;
-  --text-xl: 1.75rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.5rem;
+  --text-2xl: 1.875rem;
 
   /* Espaciado (escala de 4 px) */
   --space-1: 0.25rem;
@@ -58,13 +73,38 @@
   --space-4: 1rem;
   --space-5: 1.5rem;
   --space-6: 2rem;
+  --space-7: 2.5rem;
+  --space-8: 3rem;
 
   /* Geometría */
   --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --control-height: 2.5rem;
-  --content-width: 48rem;
-  --shadow-overlay: 0 4px 16px rgb(0 0 0 / 18%);
+  --radius-md: 0.625rem;
+  --radius-lg: 0.875rem;
+  --radius-full: 999px;
+  --control-height: 2.75rem;
+  --control-height-sm: 2.25rem;
+  --content-width: 52rem;
+
+  /* Sombras */
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 6%);
+  --shadow-sm: 0 1px 3px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
+  --shadow-md: 0 4px 12px rgb(15 23 42 / 10%);
+  --shadow-overlay: 0 12px 32px rgb(15 23 42 / 22%);
+
+  /* Layout y capas */
+  --sidebar-width: 16rem;
+  --topbar-height: 4rem;
+  --bottom-nav-height: 4rem;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --z-header: 10;
+  --z-sidebar: 15;
+  --z-bottom-nav: 30;
+  --z-fab: 31;
+  --z-overlay: 40;
+  --z-toast: 60;
 
   /* Movimiento */
   --duration-fast: 120ms;
@@ -74,17 +114,44 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-text-muted: oklch(74% 0 0);
-    --color-surface: oklch(26% 0 0);
-    --color-border: oklch(80% 0 0 / 0.16);
-    --color-border-strong: oklch(58% 0 0);
-    --color-accent-soft: oklch(34% 0.08 255);
-    --color-on-accent-soft: oklch(92% 0.04 255);
-    --color-focus: oklch(72% 0.15 255);
-    --color-danger-text: oklch(74% 0.15 25);
-    --color-mark-bg: oklch(84% 0.14 95);
+    --color-bg: oklch(16.5% 0.012 260);
+    --color-bg-subtle: oklch(19.5% 0.014 260);
+    --color-surface: oklch(21.5% 0.015 260);
+    --color-surface-raised: oklch(24.5% 0.017 260);
+    --color-surface-muted: oklch(26% 0.018 260);
+    --color-text: oklch(96% 0.005 250);
+    --color-text-muted: oklch(74% 0.015 255);
+    --color-text-subtle: oklch(66% 0.015 255);
+    --color-border: oklch(34% 0.02 260);
+    --color-border-strong: oklch(56% 0.02 260);
+    --color-overlay: rgb(2 6 23 / 72%);
+
+    --color-accent: oklch(74% 0.13 265);
+    --color-accent-hover: oklch(80% 0.12 265);
+    --color-on-accent: oklch(17% 0.03 265);
+    --color-accent-soft: oklch(29% 0.06 265);
+    --color-on-accent-soft: oklch(91% 0.04 265);
+    --color-focus: oklch(80% 0.12 265);
+
+    --color-danger: oklch(66% 0.19 25);
+    --color-danger-hover: oklch(72% 0.18 25);
+    --color-on-danger: oklch(17% 0.03 25);
+    --color-danger-text: oklch(79% 0.13 25);
+    --color-danger-soft: oklch(27% 0.05 25);
+    --color-success: oklch(72% 0.12 155);
+    --color-success-soft: oklch(26% 0.04 155);
+    --color-on-success-soft: oklch(88% 0.05 155);
+    --color-mark-bg: oklch(80% 0.14 95);
     --color-favorite: oklch(82% 0.15 85);
-    --shadow-overlay: 0 4px 16px rgb(0 0 0 / 55%);
+    --color-added: oklch(78% 0.12 155);
+    --color-added-soft: oklch(25% 0.045 155);
+    --color-removed: oklch(78% 0.14 25);
+    --color-removed-soft: oklch(27% 0.05 25);
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
+    --shadow-sm: 0 1px 3px rgb(0 0 0 / 45%);
+    --shadow-md: 0 4px 12px rgb(0 0 0 / 45%);
+    --shadow-overlay: 0 12px 32px rgb(0 0 0 / 65%);
   }
 }
 
@@ -94,23 +161,27 @@
   box-sizing: border-box;
 }
 
-body {
-  margin: 0;
-  padding: var(--space-6) var(--space-5);
-  background: var(--color-bg);
-  color: var(--color-text);
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
 }
 
-@media (max-width: 40rem) {
-  body {
-    padding: var(--space-5) var(--space-4);
-  }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
 }
 
 h1,
 h2,
-h3 {
-  line-height: 1.2;
+h3,
+h4 {
+  line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 button,
@@ -121,7 +192,7 @@ textarea {
   color: inherit;
 }
 
-/* Resaltado de coincidencias: única definición (antes había dos en conflicto). */
+/* Resaltado de coincidencias: única definición. */
 mark {
   background: var(--color-mark-bg);
   color: var(--color-mark-text);
@@ -135,11 +206,67 @@ mark {
   outline-offset: 2px;
 }
 
+.mono {
+  font-family: var(--font-mono);
+}
+
+/* ---- Superficies -------------------------------------------------------- */
+
+.panel {
+  padding: var(--space-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-sm);
+}
+
+@media (max-width: 48rem) {
+  .panel {
+    padding: var(--space-4);
+    border-radius: var(--radius-md);
+  }
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.15rem var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--color-accent-soft);
+  color: var(--color-on-accent-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-text-muted);
+}
+
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-muted);
+  font-size: var(--text-xs);
+  line-height: 1.4;
+}
+
 /* ---- Campos de formulario ---------------------------------------------- */
 
 .field {
   display: grid;
   gap: var(--space-1);
+  min-width: 0;
 }
 
 .field-label {
@@ -166,9 +293,15 @@ mark {
   padding: var(--space-2) var(--space-3);
   border: 1px solid var(--color-border-strong);
   border-radius: var(--radius-sm);
-  background: Field;
-  color: FieldText;
-  transition: border-color var(--duration-fast) var(--ease-standard);
+  background: var(--color-surface);
+  color: var(--color-text);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.control::placeholder {
+  color: var(--color-text-subtle);
 }
 
 .control:hover {
@@ -179,6 +312,7 @@ mark {
 .control:focus-visible {
   outline-offset: 0;
   border-color: var(--color-focus);
+  box-shadow: 0 0 0 1px var(--color-focus);
 }
 
 .control[aria-invalid='true'] {
@@ -187,10 +321,10 @@ mark {
 
 textarea.control {
   resize: vertical;
-  line-height: 1.5;
+  line-height: 1.55;
 }
 
-/* ---- Botones ------------------------------------------------------------ */
+/* ---- Botones ----------------------------------------------------------- */
 
 .btn {
   display: inline-flex;
@@ -198,14 +332,23 @@ textarea.control {
   justify-content: center;
   gap: var(--space-2);
   min-height: var(--control-height);
-  padding: var(--space-2) var(--space-4);
+  padding: 0 var(--space-4);
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  font-weight: 500;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
-    border-color var(--duration-fast) var(--ease-standard);
+    border-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
 }
 
 .btn-primary {
@@ -219,11 +362,22 @@ textarea.control {
 
 .btn-secondary {
   border-color: var(--color-border-strong);
-  background: transparent;
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 .btn-secondary:hover:not(:disabled) {
-  background: var(--color-surface);
+  background: var(--color-surface-muted);
+}
+
+.btn-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--color-on-accent-soft);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-accent-soft);
 }
 
 .btn-danger {
@@ -232,22 +386,74 @@ textarea.control {
 }
 
 .btn-danger:hover:not(:disabled) {
-  opacity: 0.9;
+  background: var(--color-danger-hover);
 }
 
 .btn:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: progress;
 }
 
-/* Chip: botón compacto de selección (sugerencias de etiquetas). */
+.btn-sm {
+  min-height: var(--control-height-sm);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.icon-btn:hover {
+  background: var(--color-surface-muted);
+  color: var(--color-text);
+}
+
+.icon-btn-sm {
+  width: var(--control-height-sm);
+  height: var(--control-height-sm);
+}
+
+.link-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-on-accent-soft);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/* Chip: botón compacto de selección (sugerencias, filtros, búsquedas). */
 .chip {
-  min-height: 1.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height-sm);
   padding: 0 var(--space-3);
   border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   background: var(--color-surface);
+  color: var(--color-text);
   font-size: var(--text-sm);
+  line-height: 1.2;
   cursor: pointer;
   transition:
     background-color var(--duration-fast) var(--ease-standard),
@@ -256,15 +462,32 @@ textarea.control {
 
 .chip:hover {
   border-color: var(--color-border-strong);
+  background: var(--color-surface-muted);
 }
 
 .chip[aria-pressed='true'] {
-  background: var(--color-accent-soft);
   border-color: var(--color-accent);
+  background: var(--color-accent-soft);
   color: var(--color-on-accent-soft);
+  font-weight: 600;
 }
 
-/* ---- Utilidades --------------------------------------------------------- */
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height-sm);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.checkbox-row input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--color-accent);
+}
+
+/* ---- Utilidades -------------------------------------------------------- */
 
 /* Oculto a la vista pero disponible para lectores de pantalla. */
 .visually-hidden {
@@ -286,5 +509,6 @@ textarea.control {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

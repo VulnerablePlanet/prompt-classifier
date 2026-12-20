@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { SearchHitDto } from '$lib/api/bindings';
   import { formatDate, t, tc } from '$lib/i18n';
+  import Icon from './Icon.svelte';
 
   let {
     hit,
@@ -30,22 +31,32 @@
         {#if onToggleFavorite}
           <button
             type="button"
-            class="chip"
+            class="icon-btn icon-btn-sm favorite-btn"
+            class:is-favorite={hit.isFavorite}
             aria-pressed={hit.isFavorite}
             aria-label={hit.isFavorite ? t('ui.favorite_remove') : t('ui.favorite_add')}
             onclick={() => onToggleFavorite(hit.id)}
           >
-            {hit.isFavorite ? '★' : '☆'}
+            <Icon name="star" size={18} filled={hit.isFavorite} />
           </button>
         {/if}
         {#if onCopy}
-          <button type="button" class="btn-compact" onclick={() => onCopy(hit.id)}>
-            {t('ui.copy')}
+          <button
+            type="button"
+            class="btn btn-primary btn-sm card-btn"
+            onclick={() => onCopy(hit.id)}
+          >
+            <Icon name="copy" size={15} />
+            <span>{t('ui.copy')}</span>
           </button>
         {/if}
         {#if onOpen}
-          <button type="button" class="btn-compact btn-accent" onclick={() => onOpen(hit.id)}>
-            {t('ui.open_detail')}
+          <button
+            type="button"
+            class="btn btn-secondary btn-sm card-btn"
+            onclick={() => onOpen(hit.id)}
+          >
+            <span>{t('ui.open_detail')}</span>
           </button>
         {/if}
       </div>
@@ -61,76 +72,105 @@
         >{:else}{segment.text}{/if}{/each}
   </p>
   <footer>
-    <span>{tc('ui.uses', hit.useCount)}</span>
+    <span class="meta-uses">{tc('ui.uses', hit.useCount)}</span>
     <time datetime={hit.updatedAt}>{t('ui.updated_at', { date: formatDate(hit.updatedAt) })}</time>
   </footer>
 </article>
 
 <style>
   .card {
-    padding: var(--space-3) var(--space-4);
+    display: grid;
+    gap: var(--space-2);
+    padding: var(--space-4);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-md);
+    background: var(--color-surface);
+    transition:
+      border-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
   }
+
+  .card:hover {
+    border-color: var(--color-border-strong);
+    box-shadow: var(--shadow-xs);
+  }
+
   .card-head {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-2);
-    margin-bottom: var(--space-1);
   }
+
   h3 {
+    flex: 1 1 12rem;
     margin: 0;
     font-size: var(--text-base);
+    font-weight: 650;
     overflow-wrap: anywhere;
   }
+
   .card-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--space-1);
     align-items: center;
+    gap: var(--space-1);
+    margin-left: auto;
   }
-  .btn-compact {
-    min-height: 2rem;
-    padding: 0 var(--space-3);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-sm);
-    background: transparent;
-    font-size: var(--text-sm);
-    font-weight: 500;
-    cursor: pointer;
+
+  .card-btn {
+    min-height: 2.5rem;
   }
-  .btn-compact:hover {
-    background: var(--color-surface);
+
+  .favorite-btn {
+    color: var(--color-text-muted);
   }
-  .btn-accent {
-    border-color: var(--color-accent);
-    color: var(--color-on-accent-soft);
-    background: var(--color-accent-soft);
+
+  .favorite-btn.is-favorite {
+    color: var(--color-favorite);
   }
+
   .favorite {
     color: var(--color-favorite);
     margin-inline-end: var(--space-1);
   }
+
   .excerpt {
     margin: 0;
     color: var(--color-text-muted);
     font-size: var(--text-sm);
+    line-height: 1.55;
     overflow-wrap: anywhere;
   }
+
   footer {
     display: flex;
     flex-wrap: wrap;
     gap: var(--space-1) var(--space-3);
-    margin-top: var(--space-2);
+    margin-top: var(--space-1);
     font-size: var(--text-xs);
-    color: var(--color-text-muted);
+    color: var(--color-text-subtle);
   }
+
   /* Separador visual entre metadatos, sin texto extra para lectores. */
   footer > * + *::before {
     content: '·';
     content: '·' / '';
     margin-inline-end: var(--space-3);
+  }
+
+  @media (max-width: 40rem) {
+    .card-head {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .card-actions {
+      grid-column: 1 / -1;
+      justify-content: flex-end;
+      margin-left: 0;
+      padding-top: var(--space-1);
+    }
   }
 </style>
