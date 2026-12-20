@@ -1,0 +1,694 @@
+openapi: 3.1.0
+info:
+  title: PromptVault Community API
+  version: 0.1.0-draft
+  description: |
+    Contrato esqueleto de la API `/v1` del Modo Comunidad (Fase 0).
+    Se implementa en Fase 3 con Rust + Axum + SQLx + PostgreSQL.
+    El modo local de la app no llama a esta API salvo que el usuario
+    active explícitamente el Modo Comunidad (ADR-039).
+    Convenciones: JSON, fechas ISO-8601 UTC con milisegundos, IDs ULID como
+    texto, errores con `code` estable (`{ error: { code, message, field? } }`).
+servers:
+  - url: https://api.promptvault.example
+    description: Placeholder; el dominio definitivo se fija antes de Fase 3
+  - url: http://localhost:8080
+    description: Desarrollo local
+tags:
+  - name: auth
+  - name: account
+  - name: sync
+  - name: community
+  - name: reports
+
+paths:
+  /v1/health:
+    get:
+      tags: [auth]
+      summary: Estado del servicio
+      responses:
+        '200':
+          description: Servicio operativo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /v1/auth/register:
+    post:
+      tags: [auth]
+      summary: Crea una cuenta y envía verificación de email
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201':
+          description: Cuenta creada (respuesta uniforme, no revela duplicados)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Inicia sesión y emite access + refresh token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Sesión emitida
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/refresh:
+    post:
+      tags: [auth]
+      summary: Rota el refresh token y emite un nuevo par
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken:
+                  type: string
+                  description: Token opaco; el cliente lo guarda en almacén seguro del SO
+      responses:
+        '200':
+          description: Nuevo par de tokens
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthSession' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/auth/logout:
+    post:
+      tags: [auth]
+      summary: Revoca el refresh token actual
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refreshToken]
+              properties:
+                refreshToken: { type: string }
+      responses:
+        '204':
+          description: Sesión revocada
+
+  /v1/auth/verify-email:
+    post:
+      tags: [auth]
+      summary: Verifica el email con token de un solo uso
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '204':
+          description: Email verificado
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/auth/password/forgot:
+    post:
+      tags: [auth]
+      summary: Solicita recuperación de contraseña (respuesta uniforme)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202':
+          description: Solicitud aceptada
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/auth/password/reset:
+    post:
+      tags: [auth]
+      summary: Restablece contraseña con token de un solo uso
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { $ref: '#/components/schemas/StrongPassword' }
+      responses:
+        '204':
+          description: Contraseña actualizada y sesiones revocadas
+        '400':
+          $ref: '#/components/responses/ValidationError'
+
+  /v1/me:
+    get:
+      tags: [account]
+      summary: Perfil de la cuenta autenticada
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Perfil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/me/export:
+    post:
+      tags: [account]
+      summary: Inicia/entrega exportación de datos de la cuenta (GDPR)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '202':
+          description: Exportación en preparación
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/me/sessions:
+    get:
+      tags: [account]
+      summary: Lista sesiones activas (familias de refresh)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Sesiones
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Session' }
+    delete:
+      tags: [account]
+      summary: Cierra todas las sesiones del usuario
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Sesiones revocadas
+
+  /v1/me:
+    delete:
+      tags: [account]
+      summary: Elimina la cuenta (anonimiza contenido público y revoca sesiones)
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Cuenta eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/sync/push:
+    post:
+      tags: [sync]
+      summary: Envía cambios locales pendientes (outbox) en lote idempotente
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SyncPushRequest' }
+      responses:
+        '200':
+          description: Resultado por operación y nuevo cursor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncPushResponse' }
+        '409':
+          description: Conflicto que requiere resolución manual
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncConflict' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/sync/pull:
+    get:
+      tags: [sync]
+      summary: Descarga cambios del servidor desde un cursor
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        '200':
+          description: Lote de cambios y cursor siguiente
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncPullResponse' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /v1/community/prompts:
+    get:
+      tags: [community]
+      summary: Explora/busca prompts comunitarios publicados
+      parameters:
+        - name: q
+          in: query
+          schema: { type: string, maxLength: 200 }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: tag
+          in: query
+          schema: { type: string }
+        - name: sort
+          in: query
+          schema: { type: string, enum: [recent, popular, relevance], default: recent }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Página del catálogo (solo texto plano, sin HTML)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/CommunityPromptSummary' }
+                  nextCursor:
+                    type: [string, 'null']
+    post:
+      tags: [community]
+      summary: Publica un snapshot inmutable de un prompt (requiere email verificado)
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishPromptRequest' }
+      responses:
+        '201':
+          description: Prompt publicado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityPrompt' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+  /v1/community/prompts/{id}:
+    get:
+      tags: [community]
+      summary: Detalle de un prompt comunitario publicado
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Prompt comunitario
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityPrompt' }
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [community]
+      summary: Actualiza metadatos del snapshot publicado (título/tags/licencia)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CommunityPromptPatch' }
+      responses:
+        '200':
+          description: Snapshot actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityPrompt' }
+        '403':
+          $ref: '#/components/responses/Forbidden'
+    delete:
+      tags: [community]
+      summary: Retira el snapshot publicado por el autor
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '204':
+          description: Retirado
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+  /v1/community/prompts/{id}/copy:
+    post:
+      tags: [community]
+      summary: Registra que un usuario copió un prompt comunitario (contador idempotente)
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clientEventId]
+              properties:
+                clientEventId: { type: string }
+      responses:
+        '204':
+          description: Copia registrada
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /v1/reports:
+    post:
+      tags: [reports]
+      summary: Reporta un prompt comunitario para moderación
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateReportRequest' }
+      responses:
+        '201':
+          description: Reporte recibido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, status]
+                properties:
+                  id: { type: string }
+                  status: { type: string, enum: [open, reviewing, resolved, dismissed] }
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  responses:
+    ValidationError:
+      description: Error de validación con campo opcional
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Unauthorized:
+      description: No autenticado o token inválido
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    Forbidden:
+      description: Sin permiso sobre el recurso
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    NotFound:
+      description: Recurso no encontrado
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    RateLimited:
+      description: Demasiadas solicitudes; reintentar con backoff
+      headers:
+        Retry-After:
+          schema: { type: integer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  schemas:
+    ErrorEnvelope:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+              description: Código estable reutilizable (p. ej. auth.invalid_credentials)
+              examples: [auth.invalid_credentials]
+            message: { type: string }
+            field:
+              type: [string, 'null']
+    StrongPassword:
+      type: string
+      minLength: 12
+      maxLength: 128
+      description: |
+        Mínimo 12 y máximo 128 caracteres; al menos una minúscula, una
+        mayúscula, un dígito y un símbolo; sin recorte silencioso; se rechazan
+        contraseñas comunes. Misma regla en servidor y cliente.
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        password: { $ref: '#/components/schemas/StrongPassword' }
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 254 }
+        password: { type: string, minLength: 1, maxLength: 128 }
+    AuthSession:
+      type: object
+      required: [accessToken, refreshToken, expiresIn, user]
+      properties:
+        accessToken:
+          type: string
+          description: JWT corto (~15 min). El cliente lo mantiene en el almacén seguro del SO.
+        refreshToken:
+          type: string
+          description: Token opaco rotativo. Nunca se registra en logs ni viaja al WebView.
+        expiresIn: { type: integer, description: Segundos de vida del access token }
+        user: { $ref: '#/components/schemas/User' }
+    User:
+      type: object
+      required: [id, email, emailVerified, createdAt]
+      properties:
+        id: { type: string }
+        email: { type: string, format: email }
+        emailVerified: { type: boolean }
+        createdAt: { type: string, format: date-time }
+    Session:
+      type: object
+      required: [id, createdAt, lastUsedAt, current]
+      properties:
+        id: { type: string }
+        createdAt: { type: string, format: date-time }
+        lastUsedAt: { type: string, format: date-time }
+        current: { type: boolean }
+        userAgent: { type: [string, 'null'] }
+
+    SyncEntityType:
+      type: string
+      enum: [prompt, prompt_version, category, tag, prompt_tag]
+    SyncOperation:
+      type: object
+      required: [opId, entityType, syncId, rev, updatedAt, payload]
+      properties:
+        opId: { type: string, description: ULID idempotente del outbox }
+        entityType: { $ref: '#/components/schemas/SyncEntityType' }
+        syncId: { type: string, description: ULID estable de la entidad local }
+        rev: { type: integer, minimum: 0 }
+        deletedAt:
+          type: [string, 'null']
+          format: date-time
+        updatedAt: { type: string, format: date-time }
+        payload:
+          type: object
+          additionalProperties: true
+    SyncPushRequest:
+      type: object
+      required: [deviceId, operations]
+      properties:
+        deviceId: { type: string }
+        operations:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/SyncOperation' }
+    SyncPushResponse:
+      type: object
+      required: [accepted, conflicts, cursor]
+      properties:
+        accepted:
+          type: array
+          items:
+            type: object
+            required: [opId, serverRev]
+            properties:
+              opId: { type: string }
+              serverRev: { type: integer }
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/SyncConflictItem' }
+        cursor: { type: string }
+    SyncConflict:
+      type: object
+      required: [error, conflicts]
+      properties:
+        error: { $ref: '#/components/schemas/ErrorEnvelope/properties/error' }
+        conflicts:
+          type: array
+          items: { $ref: '#/components/schemas/SyncConflictItem' }
+    SyncConflictItem:
+      type: object
+      required: [syncId, reason, localRev, remoteRev]
+      properties:
+        syncId: { type: string }
+        reason:
+          type: string
+          enum: [body_diverged, versioned_duplicate, tombstone_vs_edit]
+        localRev: { type: integer }
+        remoteRev: { type: integer }
+    SyncPullResponse:
+      type: object
+      required: [changes, cursor, hasMore]
+      properties:
+        changes:
+          type: array
+          items:
+            type: object
+            required: [entityType, syncId, serverRev, payload]
+            properties:
+              entityType: { $ref: '#/components/schemas/SyncEntityType' }
+              syncId: { type: string }
+              serverRev: { type: integer }
+              deletedAt: { type: [string, 'null'], format: date-time }
+              payload:
+                type: object
+                additionalProperties: true
+        cursor: { type: string }
+        hasMore: { type: boolean }
+
+    CommunityPromptSummary:
+      type: object
+      required: [id, title, excerpt, authorName, tags, license, copyCount, publishedAt]
+      properties:
+        id: { type: string }
+        title: { type: string, maxLength: 200 }
+        excerpt: { type: string, maxLength: 500 }
+        authorName: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
+        copyCount: { type: integer }
+        publishedAt: { type: string, format: date-time }
+    CommunityPrompt:
+      allOf:
+        - $ref: '#/components/schemas/CommunityPromptSummary'
+        - type: object
+          required: [body, category, status, currentVersionNumber]
+          properties:
+            body:
+              type: string
+              maxLength: 32768
+              description: Texto plano; el cliente lo renderiza escapado, nunca como HTML.
+            category:
+              type: [string, 'null']
+            status:
+              type: string
+              enum: [published, hidden, removed, pending_review]
+            currentVersionNumber: { type: integer, minimum: 1 }
+    PublishPromptRequest:
+      type: object
+      required: [localSyncId, versionNumber, title, body, tags, license]
+      properties:
+        localSyncId: { type: string, description: ULID del prompt local de origen }
+        versionNumber: { type: integer, minimum: 1 }
+        title: { type: string, maxLength: 200 }
+        body: { type: string, minLength: 1, maxLength: 32768 }
+        category: { type: [string, 'null'], maxLength: 120 }
+        tags:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 64 }
+        license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
+    CommunityPromptPatch:
+      type: object
+      properties:
+        title: { type: string, maxLength: 200 }
+        tags:
+          type: array
+          maxItems: 32
+          items: { type: string, maxLength: 64 }
+        license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
+    CreateReportRequest:
+      type: object
+      required: [communityPromptId, reason]
+      properties:
+        communityPromptId: { type: string }
+        reason:
+          type: string
+          enum: [spam, abusive, malware, copyright, personal_data, other]
+        detail:
+          type: string
+          maxLength: 1000

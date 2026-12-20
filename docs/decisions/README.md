@@ -46,6 +46,18 @@ su contexto y las alternativas que se descartaron.
 | --------------------- | ----------------------------------------------- | -------- |
 | [adr-037](adr-037.md) | D-37 — el excerpt viaja como segmentos, no HTML | Aceptada |
 
+### Rediseño de UI (Fase 1) y Modo Comunidad opt-in (Fase 0)
+
+| ADR                   | Decisión                                                              | Estado   |
+| --------------------- | --------------------------------------------------------------------- | -------- |
+| [adr-038](adr-038.md) | D-38 — sistema de diseño formal y navegación móvil primero            | Aceptada |
+| [adr-039](adr-039.md) | D-39 — Modo Comunidad opt-in con aislamiento de red                   | Aceptada |
+| [adr-040](adr-040.md) | D-40 — backend Rust + Axum + SQLx + PostgreSQL bajo `server/`         | Aceptada |
+| [adr-041](adr-041.md) | D-41 — auth con Argon2id, refresh rotativo y validación estricta      | Aceptada |
+| [adr-042](adr-042.md) | D-42 — sync local-first con SQLite, tombstones y versiones inmutables | Aceptada |
+| [adr-043](adr-043.md) | D-43 — publicación por snapshot inmutable y moderación posterior      | Aceptada |
+| [adr-044](adr-044.md) | D-44 — privacidad v2: modo local intacto y comunidad opt-in           | Aceptada |
+
 ## Pendientes (sin fuente en este repositorio)
 
 Las decisiones **D-01…D-06, D-12, D-13 y D-22…D-30** pertenecen a las fases
