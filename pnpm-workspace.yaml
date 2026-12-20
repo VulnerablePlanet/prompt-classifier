@@ -3,3 +3,7 @@ allowBuilds:
 # pnpm 11+ lee estos settings acá (ya no en el campo "pnpm" de package.json).
 onlyBuiltDependencies:
   - esbuild
+
+overrides:
+  cross-spawn: '>=7.1.1'
+  semver: '>=7.8.6'
