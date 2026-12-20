@@ -36,6 +36,12 @@ explícito).
 5. **Eliminación total**: el usuario puede mover prompts a la papelera,
    eliminarlos definitivamente dentro de la aplicación o desinstalar la
    aplicación para borrar por completo los datos locales.
+6. **Cifrado en reposo**: la base de datos SQLite local, sus archivos WAL y
+   los respaldos automáticos previos a migraciones se guardan sin cifrado a
+   nivel de aplicación en el almacenamiento privado de la app. La protección
+   depende del bloqueo y del cifrado del dispositivo que ofrezca el sistema
+   operativo; esta versión no incluye bóveda cifrada con contraseña ni bloqueo
+   por PIN.
 
 ### 2. Modo Comunidad (opcional, próximamente en v0.3.0)
 
@@ -107,6 +113,11 @@ Community Mode (optional, only after explicit consent).
    explicit user action.
 5. **Complete deletion**: users can move prompts to trash, permanently delete
    them inside the app, or uninstall the app to remove all local data.
+6. **Encryption at rest**: the local SQLite database, its WAL files, and
+   automatic pre-migration backups are stored unencrypted at the application
+   level in the app's private storage. Protection relies on device lock and
+   any OS-level storage encryption; this version does not include a
+   password-encrypted vault or PIN lock.
 
 ### 2. Community Mode (optional, coming in v0.3.0)
 
