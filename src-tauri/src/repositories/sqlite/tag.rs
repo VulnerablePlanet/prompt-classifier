@@ -80,8 +80,7 @@ impl TagRepo for SqliteTagRepo {
             return Ok(());
         }
         // Una sola actualización con la lista de ids; SQLite soporta `IN (...)`.
-        let placeholders = std::iter::repeat("?")
-            .take(tag_ids.len())
+        let placeholders = std::iter::repeat_n("?", tag_ids.len())
             .collect::<Vec<_>>()
             .join(", ");
         let sql =
@@ -105,8 +104,7 @@ impl TagRepo for SqliteTagRepo {
             return Ok(());
         }
 
-        let filas = std::iter::repeat("(?, ?, ?)")
-            .take(tag_ids.len())
+        let filas = std::iter::repeat_n("(?, ?, ?)", tag_ids.len())
             .collect::<Vec<_>>()
             .join(", ");
         let sql = format!(
@@ -216,8 +214,7 @@ async fn select_by_names(
     transaction: &mut Transaction<'_, Sqlite>,
     names: &[&str],
 ) -> Result<HashMap<String, (i64, String, String)>, StorageError> {
-    let placeholders = std::iter::repeat("?")
-        .take(names.len())
+    let placeholders = std::iter::repeat_n("?", names.len())
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
@@ -244,8 +241,7 @@ async fn reactivate_trashed(
     names: &[&str],
     now: &str,
 ) -> Result<(), StorageError> {
-    let placeholders = std::iter::repeat("?")
-        .take(names.len())
+    let placeholders = std::iter::repeat_n("?", names.len())
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
@@ -284,8 +280,7 @@ async fn insert_tags(
 
     // 5 `?` por fila: uuid, name, slug, created_at, updated_at. Los dos
     // últimos comparten valor, igual que en el INSERT de una sola fila.
-    let filas = std::iter::repeat("(?, ?, ?, NULL, 0, 'active', ?, ?)")
-        .take(records.len())
+    let filas = std::iter::repeat_n("(?, ?, ?, NULL, 0, 'active', ?, ?)", records.len())
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
@@ -312,8 +307,7 @@ async fn delete_prompt_tags(
     prompt_id: i64,
     tag_ids: &[i64],
 ) -> Result<(), StorageError> {
-    let placeholders = std::iter::repeat("?")
-        .take(tag_ids.len())
+    let placeholders = std::iter::repeat_n("?", tag_ids.len())
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!("DELETE FROM prompt_tag WHERE prompt_id = ? AND tag_id IN ({placeholders})");
@@ -332,8 +326,7 @@ async fn decrement_usage(
     if tag_ids.is_empty() {
         return Ok(());
     }
-    let placeholders = std::iter::repeat("?")
-        .take(tag_ids.len())
+    let placeholders = std::iter::repeat_n("?", tag_ids.len())
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
