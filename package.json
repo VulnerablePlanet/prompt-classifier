@@ -18,7 +18,7 @@
     "test": "pnpm run test:rs && pnpm run test:fe",
     "test:fe": "vitest run",
     "test:rs": "cd src-tauri && cargo test",
-    "gen:bindings": "cd src-tauri && PROMPTVAULT_EXPORT_BINDINGS=1 cargo run --quiet",
+    "gen:bindings": "node scripts/gen-bindings.mjs",
     "test:bindings": "pnpm run gen:bindings && git diff --exit-code src/lib/api/bindings.ts || (echo 'bindings.ts desactualizado: ejecuta pnpm run gen:bindings' && exit 1)"
   },
   "lint-staged": {
