@@ -3,6 +3,19 @@
 Todos los cambios notables de PromptVault se documentan en este archivo.
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [No publicado]
+
+### Añadido
+
+- Rediseño de interfaz profesional y móvil primero: shell responsive con navegación lateral/bottom nav, biblioteca con tarjetas rediseñadas, detalle full-screen en móvil con botón primario «Copiar prompt» fijo, y nuevos tokens de diseño en `src/app.css` (ADR-038).
+- Variables de plantilla `{{nombre}}`: detección en el detalle, relleno guiado antes de copiar con vista previa compilada y conservación de marcadores vacíos.
+- Historial de versiones enriquecido: etiquetas de tipo de cambio (`inicial`, `edición`, `restauración`, `importación`) y comparación línea a línea bajo demanda respecto a la versión anterior.
+- Biblioteca local con búsquedas guardadas (hasta 8) y prompts recientes (hasta 6) persistidos en el dispositivo; el buscador admite aplicar y eliminar criterios guardados.
+- Guardado de borradores: aviso de cambios sin guardar al abrir otro prompt, con opción de seguir editando o descartar y abrir; `Ctrl+Enter` sigue guardando y `beforeunload` protege la salida.
+- Navegación del detalle integrada en el historial del navegador: se cierra con su botón, `Escape` o el gesto/atrás del sistema.
+- Base de documentación para el Modo Comunidad opt-in (no activo en esta versión): ADR-038…ADR-044, modelo de amenazas T-01…T-20, esqueleto OpenAPI `/v1` y borrador de privacidad v2 que mantiene intactas las garantías del modo local.
+- Flag de compilación `FEATURE_FLAGS.communityMode` desactivado; Ajustes muestra el Modo Comunidad como «Próximamente» sin formularios de cuenta ni conexiones de red nuevas.
+
 ## [0.1.1] - 2026-12-20
 
 Primera versión con actualizaciones automáticas en escritorio. Disponible en [GitHub Releases](https://github.com/VulnerablePlanet/prompt-classifier/releases/tag/v0.1.1).
