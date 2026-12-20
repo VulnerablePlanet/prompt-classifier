@@ -82,7 +82,9 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
         return Ok(MigrationOutcome::UpToDate);
     }
 
-    backup_database(pool, db_path, clock).await?;
+    if current > 0 {
+        backup_database(pool, db_path, clock).await?;
+    }
 
     for migration in &pending {
         tracing::info!(
@@ -188,6 +190,16 @@ async fn backup_database<C: Clock + ?Sized>(
     Ok(())
 }
 
+/// `true` solo para los respaldos automáticos que crea el migrador
+/// (`pre-migrate-*.db`). Cualquier otro archivo de `backups/` es del usuario y
+/// no debe purgarse ni restaurarse por accidente.
+fn is_migration_backup(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("pre-migrate-"))
+        && path.extension().is_some_and(|ext| ext == "db")
+}
+
 /// Elimina los backups más viejos, conservando los `n` más recientes.
 /// Falla de forma no fatal: un backup de más o de menos no debe romper el arranque.
 fn retain_last_n(backup_dir: &Path, n: usize) {
@@ -197,6 +209,7 @@ fn retain_last_n(backup_dir: &Path, n: usize) {
 
     let mut backups: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
         .filter_map(|entry| entry.ok())
+        .filter(|entry| is_migration_backup(&entry.path()))
         .filter_map(|entry| {
             entry
                 .metadata()
@@ -223,7 +236,7 @@ pub fn latest_backup(db_path: &Path) -> Option<std::path::PathBuf> {
 
     entries
         .filter_map(|entry| entry.ok())
-        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "db"))
+        .filter(|entry| is_migration_backup(&entry.path()))
         .filter_map(|entry| {
             entry
                 .metadata()
@@ -277,7 +290,7 @@ fn retry_on_sharing_violation<F>(mut op: F) -> std::io::Result<()>
 where
     F: FnMut() -> std::io::Result<()>,
 {
-    const MAX_ATTEMPTS: usize = 20;
+    const MAX_ATTEMPTS: usize = 100;
     const DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
     for attempt in 1..=MAX_ATTEMPTS {
@@ -338,4 +351,64 @@ async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retain_last_n_no_toca_archivos_ajenos_a_migraciones(
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::TempDir::new()?;
+        for name in [
+            "pre-migrate-1.db",
+            "pre-migrate-2.db",
+            "pre-migrate-3.db",
+            "manual.db",
+            "nota.txt",
+        ] {
+            std::fs::write(dir.path().join(name), b"x")?;
+        }
+
+        retain_last_n(dir.path(), 1);
+
+        assert!(
+            dir.path().join("manual.db").exists(),
+            "un respaldo manual no debe purgarse"
+        );
+        assert!(dir.path().join("nota.txt").exists());
+        let migraciones = std::fs::read_dir(dir.path())?
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("pre-migrate-")
+            })
+            .count();
+        assert_eq!(migraciones, 1, "solo se conserva el backup más reciente");
+        Ok(())
+    }
+
+    #[test]
+    fn latest_backup_ignora_bases_que_no_son_de_migracion() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let dir = tempfile::TempDir::new()?;
+        let db_path = dir.path().join("promptvault.db");
+        let backups = dir.path().join("backups");
+        std::fs::create_dir_all(&backups)?;
+        std::fs::write(backups.join("manual.db"), b"x")?;
+
+        assert_eq!(
+            latest_backup(&db_path),
+            None,
+            "solo los backups pre-migrate son restaurables"
+        );
+
+        let migration = backups.join("pre-migrate-2026.db");
+        std::fs::write(&migration, b"x")?;
+        assert_eq!(latest_backup(&db_path), Some(migration));
+        Ok(())
+    }
 }

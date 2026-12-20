@@ -182,6 +182,28 @@ async fn detecta_invariante_rota_incluso_sin_migraciones_pendientes() {
 }
 
 #[tokio::test]
+async fn la_primera_instalacion_no_crea_un_backup_vacio() {
+    let dir = tempfile::TempDir::new().expect("crear directorio temporal");
+    let db_path = dir.path().join("test.db");
+    let db = Database::open(&db_path).await.expect("abrir base nueva");
+
+    let outcome = migrator::ensure_schema(db.pool(), &db_path, &SystemClock)
+        .await
+        .expect("migrar base nueva");
+    assert!(matches!(
+        outcome,
+        MigrationOutcome::Migrated { from: 0, .. }
+    ));
+
+    let backups_dir = db_path.with_file_name("backups");
+    let backups = std::fs::read_dir(&backups_dir).map_or(0, |entries| entries.count());
+    assert_eq!(
+        backups, 0,
+        "una base nueva no tiene datos que respaldar antes de migrar"
+    );
+}
+
+#[tokio::test]
 async fn restore_latest_backup_recupera_una_base_corrupta() {
     let (db, db_path, _dir) = base_en_version(2).await;
     insertar_categoria(&db, 1, None, "Escritura", "/").await;
