@@ -10,12 +10,14 @@ use crate::repositories::{
 };
 
 const PROMPT_SELECT_COLS: &str =
-    "id, uuid, category_id, current_version_number, title, status, is_favorite, use_count, created_at, updated_at";
+    "id, uuid, sync_id, rev, category_id, current_version_number, title, status, is_favorite, use_count, created_at, updated_at";
 
 fn map_prompt_row(row: &SqliteRow) -> PromptRowRecord {
     PromptRowRecord {
         id: row.get("id"),
         uuid: row.get("uuid"),
+        sync_id: row.get("sync_id"),
+        rev: row.get("rev"),
         category_id: row.get("category_id"),
         current_version_number: row.get("current_version_number"),
         title: row.get("title"),
@@ -52,12 +54,13 @@ impl PromptWriterRepo for SqlitePromptWriterRepo {
     ) -> Result<i64, StorageError> {
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO prompt
-                (uuid, category_id, current_version_number, title, body_preview,
+                (uuid, sync_id, category_id, current_version_number, title, body_preview,
                  status, is_favorite, use_count, created_at, updated_at)
-             VALUES (?1, ?2, 1, ?3, ?4, 'active', 0, 0, ?5, ?5)
+             VALUES (?1, ?2, ?3, 1, ?4, ?5, 'active', 0, 0, ?6, ?6)
              RETURNING id",
         )
         .bind(&record.uuid)
+        .bind(&record.sync_id)
         .bind(record.category_id)
         .bind(&record.title)
         .bind(&record.preview)
@@ -92,7 +95,8 @@ impl PromptWriterRepo for SqlitePromptWriterRepo {
                  body_preview = ?3,
                  category_id = ?4,
                  current_version_number = ?5,
-                 updated_at = ?6
+                 updated_at = ?6,
+                 rev = rev + 1
              WHERE id = ?1",
         )
         .bind(record.prompt_id)
@@ -115,7 +119,8 @@ impl PromptWriterRepo for SqlitePromptWriterRepo {
         let sql = format!(
             "UPDATE prompt
              SET is_favorite = CASE WHEN is_favorite = 0 THEN 1 ELSE 0 END,
-                 updated_at = ?2
+                 updated_at = ?2,
+                 rev = rev + 1
              WHERE id = ?1
              RETURNING {PROMPT_SELECT_COLS}"
         );
@@ -136,7 +141,8 @@ impl PromptWriterRepo for SqlitePromptWriterRepo {
             "UPDATE prompt
              SET status = ?2,
                  trashed_at = ?3,
-                 updated_at = ?4
+                 updated_at = ?4,
+                 rev = rev + 1
              WHERE id = ?1
              RETURNING {PROMPT_SELECT_COLS}"
         );
@@ -214,11 +220,12 @@ impl VersionRepo for SqliteVersionRepo {
     ) -> Result<(), StorageError> {
         sqlx::query(
             "INSERT INTO prompt_version
-                (prompt_id, version_number, title, body, body_size,
+                (prompt_id, sync_id, version_number, title, body, body_size,
                  token_estimate, change_kind, editor_note, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
         )
         .bind(record.prompt_id)
+        .bind(&record.sync_id)
         .bind(record.version_number)
         .bind(&record.title)
         .bind(&record.body)

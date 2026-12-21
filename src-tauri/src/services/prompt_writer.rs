@@ -5,6 +5,9 @@
 
 use std::sync::Arc;
 
+use sqlx::{Row, Sqlite, Transaction};
+
+use crate::domain::sync::{new_ulid, SyncEntityType};
 use crate::domain::{errors, prompt::sanitize_prompt_body, prompt::Prompt, prompt::PromptStatus};
 use crate::dto::{
     CaptureSource, CreatePromptInput, IdString, RecordUsageInput, RestoreVersionInput,
@@ -13,12 +16,17 @@ use crate::dto::{
 use crate::errors::AppError;
 use crate::infrastructure::{clock::Clock, db::Database};
 use crate::repositories::sqlite::{
-    SqliteCategoryRepo, SqliteFtsIndex, SqlitePromptWriterRepo, SqliteTagRepo, SqliteVersionRepo,
+    SqliteCategoryRepo, SqliteFtsIndex, SqliteOutboxRepo, SqlitePromptWriterRepo, SqliteTagRepo,
+    SqliteVersionRepo,
 };
 use crate::repositories::{
-    CategoryRepo, FtsIndex, FtsRecord, NewPromptRecord, NewVersionRecord, PromptRowRecord,
-    PromptStatusUpdate, PromptWriterRepo, TagRepo, UpdatePromptRecord, UsageEventRecord,
-    VersionRepo,
+    CategoryRepo, FtsIndex, FtsRecord, NewPromptRecord, NewVersionRecord, OutboxRepo,
+    PromptRowRecord, PromptStatusUpdate, PromptTagLink, PromptWriterRepo, ResolvedTag,
+    StorageError, TagRepo, TagSyncChanges, UpdatePromptRecord, UsageEventRecord, VersionRepo,
+};
+use crate::services::sync::{
+    enqueue_payload, PromptSyncPayload, PromptTagSyncPayload, SyncOp, TagSyncPayload,
+    VersionSyncPayload,
 };
 
 /// Caracteres del cuerpo que se denormalizan en `body_preview` (D-11).
@@ -37,6 +45,7 @@ pub struct PromptWriter {
     fts: Arc<dyn FtsIndex>,
     tags: Arc<dyn TagRepo>,
     categories: Arc<dyn CategoryRepo>,
+    outbox: Arc<dyn OutboxRepo>,
 }
 
 struct PreparedPrompt {
@@ -64,6 +73,7 @@ impl PromptWriter {
             fts: Arc::new(SqliteFtsIndex),
             tags: Arc::new(SqliteTagRepo),
             categories: Arc::new(SqliteCategoryRepo),
+            outbox: Arc::new(SqliteOutboxRepo),
         }
     }
 
@@ -96,6 +106,7 @@ impl PromptWriter {
                 &mut transaction,
                 &NewPromptRecord {
                     uuid: uuid.clone(),
+                    sync_id: new_ulid(),
                     title: prepared.title.clone(),
                     preview: prepared.preview,
                     category_id,
@@ -104,21 +115,20 @@ impl PromptWriter {
             )
             .await?;
 
+        let version = NewVersionRecord {
+            prompt_id,
+            sync_id: new_ulid(),
+            version_number: 1, // RN-05
+            title: prepared.title.clone(),
+            body: prepared.body.clone(),
+            body_size: prepared.body_size,
+            token_estimate: prepared.token_estimate,
+            change_kind: change_kind_for(input.source),
+            editor_note: None,
+            created_at: now.clone(),
+        };
         self.versions
-            .insert_version(
-                &mut transaction,
-                &NewVersionRecord {
-                    prompt_id,
-                    version_number: 1, // RN-05
-                    title: prepared.title.clone(),
-                    body: prepared.body.clone(),
-                    body_size: prepared.body_size,
-                    token_estimate: prepared.token_estimate,
-                    change_kind: change_kind_for(input.source),
-                    editor_note: None,
-                    created_at: now.clone(),
-                },
-            )
+            .insert_version(&mut transaction, &version)
             .await?;
 
         // Resolución del vocabulario DENTRO de la tx (D-33).
@@ -127,7 +137,8 @@ impl PromptWriter {
             .resolve_tags(&mut transaction, &prepared.tags, &now)
             .await?;
         let tag_ids: Vec<i64> = resolved_tags.iter().map(|tag| tag.id).collect();
-        self.tags
+        let attached = self
+            .tags
             .attach_tags(&mut transaction, prompt_id, &tag_ids, &now)
             .await?;
 
@@ -144,6 +155,25 @@ impl PromptWriter {
                 },
             )
             .await?;
+
+        // D-42: todo lo creado se encola en la misma transacción.
+        let snapshot = self
+            .enqueue_prompt_op(&mut transaction, prompt_id, Some(&version), &now)
+            .await?;
+        let tag_changes = TagSyncChanges {
+            added: attached,
+            removed: Vec::new(),
+        };
+        self.enqueue_tag_changes(
+            &mut transaction,
+            &snapshot.sync_id,
+            &TagSyncContext {
+                resolved: &resolved_tags,
+                changes: &tag_changes,
+                now: &now,
+            },
+        )
+        .await?;
 
         transaction.commit().await?;
 
@@ -202,21 +232,20 @@ impl PromptWriter {
             )
             .await?;
 
+        let version = NewVersionRecord {
+            prompt_id,
+            sync_id: new_ulid(),
+            version_number: next_version,
+            title: prepared.title.clone(),
+            body: prepared.body.clone(),
+            body_size: prepared.body_size,
+            token_estimate: prepared.token_estimate,
+            change_kind: "edit",
+            editor_note,
+            created_at: now.clone(),
+        };
         self.versions
-            .insert_version(
-                &mut transaction,
-                &NewVersionRecord {
-                    prompt_id,
-                    version_number: next_version,
-                    title: prepared.title.clone(),
-                    body: prepared.body.clone(),
-                    body_size: prepared.body_size,
-                    token_estimate: prepared.token_estimate,
-                    change_kind: "edit",
-                    editor_note,
-                    created_at: now.clone(),
-                },
-            )
+            .insert_version(&mut transaction, &version)
             .await?;
 
         let resolved_tags = self
@@ -224,7 +253,8 @@ impl PromptWriter {
             .resolve_tags(&mut transaction, &prepared.tags, &now)
             .await?;
         let tag_ids: Vec<i64> = resolved_tags.iter().map(|tag| tag.id).collect();
-        self.tags
+        let tag_changes = self
+            .tags
             .replace_prompt_tags(&mut transaction, prompt_id, &tag_ids, &now)
             .await?;
 
@@ -241,6 +271,21 @@ impl PromptWriter {
                 },
             )
             .await?;
+
+        // D-42: prompt (rev incrementada), versión nueva, tags y relaciones.
+        let snapshot = self
+            .enqueue_prompt_op(&mut transaction, prompt_id, Some(&version), &now)
+            .await?;
+        self.enqueue_tag_changes(
+            &mut transaction,
+            &snapshot.sync_id,
+            &TagSyncContext {
+                resolved: &resolved_tags,
+                changes: &tag_changes,
+                now: &now,
+            },
+        )
+        .await?;
 
         transaction.commit().await?;
 
@@ -297,21 +342,20 @@ impl PromptWriter {
             )
             .await?;
 
+        let version = NewVersionRecord {
+            prompt_id,
+            sync_id: new_ulid(),
+            version_number: next_version,
+            title: target.title.clone(),
+            body: target.body.clone(),
+            body_size: target.body_size,
+            token_estimate: target.token_estimate,
+            change_kind: "restore",
+            editor_note: Some(format!("Restaurada desde v{target_version}")),
+            created_at: now.clone(),
+        };
         self.versions
-            .insert_version(
-                &mut transaction,
-                &NewVersionRecord {
-                    prompt_id,
-                    version_number: next_version,
-                    title: target.title.clone(),
-                    body: target.body.clone(),
-                    body_size: target.body_size,
-                    token_estimate: target.token_estimate,
-                    change_kind: "restore",
-                    editor_note: Some(format!("Restaurada desde v{target_version}")),
-                    created_at: now.clone(),
-                },
-            )
+            .insert_version(&mut transaction, &version)
             .await?;
 
         // El nombre de la categoría alimenta el índice FTS: un fallo de lectura
@@ -334,6 +378,9 @@ impl PromptWriter {
                     category: &category_name,
                 },
             )
+            .await?;
+
+        self.enqueue_prompt_op(&mut transaction, prompt_id, Some(&version), &now)
             .await?;
 
         transaction.commit().await?;
@@ -366,6 +413,9 @@ impl PromptWriter {
             .await?
             .ok_or_else(|| not_found_prompt(prompt_id))?;
 
+        self.enqueue_prompt_op(&mut transaction, prompt_id, None, &now)
+            .await?;
+
         transaction.commit().await?;
         Ok(row_to_prompt(row))
     }
@@ -392,6 +442,9 @@ impl PromptWriter {
             )
             .await?
             .ok_or_else(|| not_found_prompt(prompt_id))?;
+
+        self.enqueue_prompt_op(&mut transaction, prompt_id, None, &now)
+            .await?;
 
         transaction.commit().await?;
         Ok(row_to_prompt(row))
@@ -420,6 +473,9 @@ impl PromptWriter {
             .await?
             .ok_or_else(|| not_found_prompt(prompt_id))?;
 
+        self.enqueue_prompt_op(&mut transaction, prompt_id, None, &now)
+            .await?;
+
         transaction.commit().await?;
         Ok(row_to_prompt(row))
     }
@@ -431,6 +487,61 @@ impl PromptWriter {
     pub async fn delete_permanently(&self, id: &IdString) -> Result<(), AppError> {
         let prompt_id = parse_id(id, "id")?;
         let mut transaction = self.db.begin_write().await?;
+        let now = self.clock.now_iso();
+
+        let existing = self
+            .prompts
+            .find_prompt(&mut transaction, prompt_id)
+            .await?
+            .ok_or_else(|| not_found_prompt(prompt_id))?;
+
+        // D-42: el borrado físico elimina en cascada versiones y relaciones
+        // locales. Sus sync_id se leen y se encolan como tombstones antes del
+        // DELETE, dentro de la misma transacción.
+        let versions: Vec<(String, i64)> =
+            sqlx::query_as("SELECT sync_id, rev FROM prompt_version WHERE prompt_id = ?1")
+                .bind(prompt_id)
+                .fetch_all(&mut *transaction)
+                .await?;
+        let links = load_prompt_tag_links(&mut transaction, prompt_id).await?;
+
+        let tombstone = serde_json::json!({});
+        enqueue_payload(
+            &self.outbox,
+            &mut transaction,
+            &SyncOp {
+                entity: SyncEntityType::Prompt,
+                entity_sync_id: &existing.sync_id,
+                rev: existing.rev + 1,
+                deleted_at: Some(&now),
+                now: &now,
+            },
+            &tombstone,
+        )
+        .await?;
+        for (sync_id, rev) in &versions {
+            enqueue_payload(
+                &self.outbox,
+                &mut transaction,
+                &SyncOp {
+                    entity: SyncEntityType::PromptVersion,
+                    entity_sync_id: sync_id,
+                    rev: rev + 1,
+                    deleted_at: Some(&now),
+                    now: &now,
+                },
+                &tombstone,
+            )
+            .await?;
+        }
+        enqueue_prompt_tag_tombstones(
+            &self.outbox,
+            &mut transaction,
+            &existing.sync_id,
+            &links,
+            &now,
+        )
+        .await?;
 
         self.tags
             .decrement_usage_for_prompt(&mut transaction, prompt_id)
@@ -489,6 +600,275 @@ impl PromptWriter {
         transaction.commit().await?;
         Ok(row_to_prompt(row))
     }
+
+    /// Encola el snapshot del prompt y, si se creó una versión, también la
+    /// versión inmutable (D-42). Devuelve el snapshot para reutilizarlo en las
+    /// operaciones de tags/relaciones de la misma transacción.
+    async fn enqueue_prompt_op(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_id: i64,
+        version: Option<&NewVersionRecord>,
+        now: &str,
+    ) -> Result<PromptSyncSnapshot, StorageError> {
+        let snapshot = load_prompt_sync_snapshot(transaction, prompt_id).await?;
+        let payload = PromptSyncPayload {
+            title: &snapshot.title,
+            body: &snapshot.body,
+            category_sync_id: snapshot.category_sync_id.as_deref(),
+            tags: &snapshot.tags,
+            is_favorite: snapshot.is_favorite,
+            status: &snapshot.status,
+            current_version_number: snapshot.current_version_number,
+            created_at: &snapshot.created_at,
+            updated_at: &snapshot.updated_at,
+        };
+        enqueue_payload(
+            &self.outbox,
+            transaction,
+            &SyncOp {
+                entity: SyncEntityType::Prompt,
+                entity_sync_id: &snapshot.sync_id,
+                rev: snapshot.rev,
+                deleted_at: None,
+                now,
+            },
+            &payload,
+        )
+        .await?;
+
+        if let Some(record) = version {
+            enqueue_version(&self.outbox, transaction, &snapshot.sync_id, record, now).await?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Encola tags creados/reactivados y los enlaces `prompt_tag` añadidos o
+    /// retirados por la resolución de tags (D-42).
+    async fn enqueue_tag_changes(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        prompt_sync_id: &str,
+        sync: &TagSyncContext<'_>,
+    ) -> Result<(), StorageError> {
+        let TagSyncContext {
+            resolved,
+            changes,
+            now,
+        } = *sync;
+        for tag in resolved.iter().filter(|tag| tag.needs_sync()) {
+            let payload = TagSyncPayload {
+                name: &tag.name,
+                slug: &tag.slug,
+                color: None,
+                status: "active",
+                created_at: &tag.created_at,
+                updated_at: &tag.updated_at,
+            };
+            enqueue_payload(
+                &self.outbox,
+                transaction,
+                &SyncOp {
+                    entity: SyncEntityType::Tag,
+                    entity_sync_id: &tag.sync_id,
+                    rev: tag.rev,
+                    deleted_at: None,
+                    now,
+                },
+                &payload,
+            )
+            .await?;
+        }
+
+        for link in &changes.added {
+            let payload = PromptTagSyncPayload {
+                prompt_sync_id,
+                tag_sync_id: &link.tag_sync_id,
+                assigned_at: &link.assigned_at,
+            };
+            enqueue_payload(
+                &self.outbox,
+                transaction,
+                &SyncOp {
+                    entity: SyncEntityType::PromptTag,
+                    entity_sync_id: &link.sync_id,
+                    rev: link.rev,
+                    deleted_at: None,
+                    now,
+                },
+                &payload,
+            )
+            .await?;
+        }
+
+        enqueue_prompt_tag_tombstones(
+            &self.outbox,
+            transaction,
+            prompt_sync_id,
+            &changes.removed,
+            now,
+        )
+        .await
+    }
+}
+
+/// Contexto de una resolución de tags ya persistida, listo para encolar su
+/// sync junto con los enlaces añadidos/retirados (D-42).
+struct TagSyncContext<'a> {
+    resolved: &'a [ResolvedTag],
+    changes: &'a TagSyncChanges,
+    now: &'a str,
+}
+
+/// Datos leídos dentro de la transacción para armar el payload del prompt.
+struct PromptSyncSnapshot {
+    sync_id: String,
+    rev: i64,
+    title: String,
+    body: String,
+    category_sync_id: Option<String>,
+    tags: Vec<String>,
+    is_favorite: bool,
+    status: String,
+    current_version_number: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+async fn load_prompt_sync_snapshot(
+    transaction: &mut Transaction<'_, Sqlite>,
+    prompt_id: i64,
+) -> Result<PromptSyncSnapshot, StorageError> {
+    let row = sqlx::query(
+        "SELECT p.sync_id, p.rev, p.title, p.status, p.is_favorite,
+                p.current_version_number, p.created_at, p.updated_at,
+                v.body, c.sync_id AS category_sync_id
+         FROM prompt p
+         JOIN prompt_version v
+           ON v.prompt_id = p.id AND v.version_number = p.current_version_number
+         LEFT JOIN category c ON c.id = p.category_id
+         WHERE p.id = ?1",
+    )
+    .bind(prompt_id)
+    .fetch_one(&mut **transaction)
+    .await?;
+
+    let tags: Vec<String> = sqlx::query_scalar(
+        "SELECT t.name
+         FROM tag t
+         JOIN prompt_tag pt ON pt.tag_id = t.id
+         WHERE pt.prompt_id = ?1 AND pt.deleted_at IS NULL
+         ORDER BY t.name COLLATE NOCASE ASC",
+    )
+    .bind(prompt_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+
+    Ok(PromptSyncSnapshot {
+        sync_id: row.get("sync_id"),
+        rev: row.get("rev"),
+        title: row.get("title"),
+        body: row.get("body"),
+        category_sync_id: row.get("category_sync_id"),
+        tags,
+        is_favorite: row.get("is_favorite"),
+        status: row.get("status"),
+        current_version_number: row.get("current_version_number"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    })
+}
+
+async fn enqueue_version(
+    outbox: &Arc<dyn OutboxRepo>,
+    transaction: &mut Transaction<'_, Sqlite>,
+    prompt_sync_id: &str,
+    record: &NewVersionRecord,
+    now: &str,
+) -> Result<(), StorageError> {
+    let payload = VersionSyncPayload {
+        prompt_sync_id,
+        version_number: record.version_number,
+        title: &record.title,
+        body: &record.body,
+        body_size: record.body_size,
+        token_estimate: record.token_estimate,
+        change_kind: record.change_kind,
+        editor_note: record.editor_note.as_deref(),
+        created_at: &record.created_at,
+    };
+    enqueue_payload(
+        outbox,
+        transaction,
+        &SyncOp {
+            entity: SyncEntityType::PromptVersion,
+            entity_sync_id: &record.sync_id,
+            rev: 1,
+            deleted_at: None,
+            now,
+        },
+        &payload,
+    )
+    .await
+}
+
+async fn load_prompt_tag_links(
+    transaction: &mut Transaction<'_, Sqlite>,
+    prompt_id: i64,
+) -> Result<Vec<PromptTagLink>, StorageError> {
+    let rows = sqlx::query(
+        "SELECT pt.sync_id, pt.rev, pt.prompt_id, pt.tag_id,
+                t.sync_id AS tag_sync_id, pt.assigned_at
+         FROM prompt_tag pt
+         JOIN tag t ON t.id = pt.tag_id
+         WHERE pt.prompt_id = ?1 AND pt.deleted_at IS NULL
+         ORDER BY pt.tag_id ASC",
+    )
+    .bind(prompt_id)
+    .fetch_all(&mut **transaction)
+    .await?;
+
+    Ok(rows
+        .iter()
+        .map(|row| PromptTagLink {
+            sync_id: row.get("sync_id"),
+            rev: row.get("rev"),
+            prompt_id: row.get("prompt_id"),
+            tag_id: row.get("tag_id"),
+            tag_sync_id: row.get("tag_sync_id"),
+            assigned_at: row.get("assigned_at"),
+        })
+        .collect())
+}
+
+async fn enqueue_prompt_tag_tombstones(
+    outbox: &Arc<dyn OutboxRepo>,
+    transaction: &mut Transaction<'_, Sqlite>,
+    prompt_sync_id: &str,
+    links: &[PromptTagLink],
+    now: &str,
+) -> Result<(), StorageError> {
+    for link in links {
+        let payload = PromptTagSyncPayload {
+            prompt_sync_id,
+            tag_sync_id: &link.tag_sync_id,
+            assigned_at: &link.assigned_at,
+        };
+        enqueue_payload(
+            outbox,
+            transaction,
+            &SyncOp {
+                entity: SyncEntityType::PromptTag,
+                entity_sync_id: &link.sync_id,
+                rev: link.rev + 1,
+                deleted_at: Some(now),
+                now,
+            },
+            &payload,
+        )
+        .await?;
+    }
+    Ok(())
 }
 
 fn prepare_prompt(
@@ -563,7 +943,7 @@ async fn load_prompt_tag_names(
         "SELECT t.name
          FROM tag t
          JOIN prompt_tag pt ON pt.tag_id = t.id
-         WHERE pt.prompt_id = ?1",
+         WHERE pt.prompt_id = ?1 AND pt.deleted_at IS NULL",
     )
     .bind(prompt_id)
     .fetch_all(&mut **transaction)

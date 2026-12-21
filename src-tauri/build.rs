@@ -67,6 +67,7 @@ fn main() {
     fs::write(out_dir.join("generated_migrations.rs"), source)
         .expect("escribir generated_migrations.rs");
 
+    println!("cargo:rerun-if-changed=migrations");
     println!("cargo:rerun-if-changed=build.rs");
 
     // `cfg(mobile)` lo define tauri-build al compilar para Android/iOS.

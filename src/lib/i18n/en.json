@@ -182,5 +182,6 @@
   "ui.unsaved_discard": "Discard and open",
   "ui.coming_soon": "Coming soon",
   "ui.community_heading": "Community Mode",
-  "ui.community_coming_soon": "Coming soon: optional accounts, cross-device sync, and a community library. Local mode will keep working offline."
+  "ui.community_coming_soon": "Coming soon: optional accounts, cross-device sync, and a community library. Local mode will keep working offline.",
+  "sync.state_missing": "Local sync state was not found."
 }

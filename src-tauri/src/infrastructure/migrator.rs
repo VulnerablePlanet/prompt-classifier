@@ -322,12 +322,13 @@ async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
         ));
     }
 
-    const EXPECTED_TABLES: i64 = 9;
+    const EXPECTED_TABLES: i64 = 11;
     let tables: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM sqlite_master
          WHERE type = 'table'
            AND name IN ('prompt', 'prompt_version', 'prompt_tag', 'tag', 'category',
-                        'usage_event', 'app_setting', 'prompt_fts', 'schema_version')",
+                        'usage_event', 'app_setting', 'prompt_fts', 'schema_version',
+                        'outbox', 'sync_state')",
     )
     .fetch_one(pool)
     .await?;

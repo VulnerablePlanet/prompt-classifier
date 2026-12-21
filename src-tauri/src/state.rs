@@ -13,7 +13,8 @@ use crate::dto::AppStatusDto;
 use crate::errors::AppError;
 use crate::infrastructure::{clock::SystemClock, db::Database, migrator};
 use crate::services::{
-    CategoryService, PromptReader, PromptWriter, SearchService, TagService, VaultIoService,
+    CategoryService, PromptReader, PromptWriter, SearchService, SyncService, TagService,
+    VaultIoService,
 };
 
 #[derive(Clone)]
@@ -25,6 +26,7 @@ pub struct AppState {
     pub categories: CategoryService,
     pub tags: TagService,
     pub vault_io: VaultIoService,
+    pub sync: SyncService,
 }
 
 impl AppState {
@@ -67,6 +69,7 @@ impl AppState {
             categories: CategoryService::new(db.clone(), clock.clone()),
             tags: TagService::new(db.clone()),
             vault_io: VaultIoService::new(db.clone(), clock),
+            sync: SyncService::new(db.clone()),
             db,
         })
     }

@@ -5,12 +5,14 @@
 
 use std::sync::Arc;
 
+use crate::domain::sync::{new_ulid, SyncEntityType};
 use crate::dto::{CategoryDto, CreateCategoryInput};
 use crate::errors::AppError;
 use crate::infrastructure::clock::Clock;
 use crate::infrastructure::db::Database;
-use crate::repositories::sqlite::SqliteCategoryRepo;
-use crate::repositories::{CategoryRepo, NewCategoryRecord};
+use crate::repositories::sqlite::{SqliteCategoryRepo, SqliteOutboxRepo};
+use crate::repositories::{CategoryRepo, NewCategoryRecord, OutboxRepo};
+use crate::services::sync::{enqueue_payload, CategorySyncPayload, SyncOp};
 
 /// Writer + reader del árbol de categorías.
 #[derive(Clone)]
@@ -18,6 +20,7 @@ pub struct CategoryService {
     db: Database,
     clock: Arc<dyn Clock>,
     categories: Arc<dyn CategoryRepo>,
+    outbox: Arc<dyn OutboxRepo>,
 }
 
 impl CategoryService {
@@ -27,6 +30,7 @@ impl CategoryService {
             db,
             clock,
             categories: Arc::new(SqliteCategoryRepo),
+            outbox: Arc::new(SqliteOutboxRepo),
         }
     }
 
@@ -48,7 +52,7 @@ impl CategoryService {
         let now = self.clock.now_iso();
 
         // Resolver y validar el padre antes de escribir nada.
-        let (parent_id, parent_path) = match input.parent_id.as_ref() {
+        let (parent_id, parent_path, parent_sync_id) = match input.parent_id.as_ref() {
             Some(raw) => {
                 let parsed = parse_id(raw, "parentId")?;
                 let parent = self
@@ -61,9 +65,9 @@ impl CategoryService {
                             format!("la categoría padre {parsed} no existe"),
                         )
                     })?;
-                (Some(parsed), Some(parent.path))
+                (Some(parsed), Some(parent.path), Some(parent.sync_id))
             }
-            None => (None, None),
+            None => (None, None, None),
         };
 
         // RN-10: no pueden coexistir dos hermanos con el mismo nombre.
@@ -90,6 +94,7 @@ impl CategoryService {
                 &mut transaction,
                 &NewCategoryRecord {
                     uuid: uuid::Uuid::now_v7().to_string(),
+                    sync_id: new_ulid(),
                     parent_id,
                     name: name.to_string(),
                     slug: crate::domain::tag::slugify(name),
@@ -117,6 +122,31 @@ impl CategoryService {
                     "la categoría recién creada no se encuentra",
                 )
             })?;
+
+        // D-42: la categoría nace con rev 1 y su operación se encola en la
+        // misma transacción que la crea.
+        let payload = CategorySyncPayload {
+            name: &record.name,
+            slug: &record.slug,
+            parent_sync_id: parent_sync_id.as_deref(),
+            path: &record.path,
+            sort_order: record.sort_order,
+            created_at: &record.created_at,
+            updated_at: &record.updated_at,
+        };
+        enqueue_payload(
+            &self.outbox,
+            &mut transaction,
+            &SyncOp {
+                entity: SyncEntityType::Category,
+                entity_sync_id: &record.sync_id,
+                rev: record.rev,
+                deleted_at: None,
+                now: &now,
+            },
+            &payload,
+        )
+        .await?;
 
         transaction.commit().await?;
 

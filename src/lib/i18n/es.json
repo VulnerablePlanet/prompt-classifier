@@ -182,5 +182,6 @@
   "ui.unsaved_discard": "Descartar y abrir",
   "ui.coming_soon": "Próximamente",
   "ui.community_heading": "Modo Comunidad",
-  "ui.community_coming_soon": "Próximamente: cuentas opcionales, sincronización entre dispositivos y biblioteca comunitaria. El modo local seguirá funcionando sin conexión."
+  "ui.community_coming_soon": "Próximamente: cuentas opcionales, sincronización entre dispositivos y biblioteca comunitaria. El modo local seguirá funcionando sin conexión.",
+  "sync.state_missing": "No se encontró el estado de sincronización local."
 }

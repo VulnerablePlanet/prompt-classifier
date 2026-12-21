@@ -20,11 +20,16 @@ pub enum StorageError {
     /// Invariante rota: un tag recién insertado no se puede leer.
     #[error("el tag '{0}' no aparece en la base tras insertarlo")]
     TagMissing(String),
+    /// El payload de sincronización no se pudo serializar a JSON.
+    #[error("no se pudo serializar el payload de sincronización: {0}")]
+    SyncPayload(#[from] serde_json::Error),
 }
 
 /// Registro para crear la fila `prompt` (denormalización de la versión current).
 pub struct NewPromptRecord {
     pub uuid: String,
+    /// ULID estable que viaja al servidor (D-42).
+    pub sync_id: String,
     pub title: String,
     /// Cuerpo acotado para listas (D-11).
     pub preview: String,
@@ -36,6 +41,8 @@ pub struct NewPromptRecord {
 /// Registro para insertar una versión inmutable (RN-04).
 pub struct NewVersionRecord {
     pub prompt_id: i64,
+    /// ULID estable de la versión inmutable (D-42).
+    pub sync_id: String,
     pub version_number: i64,
     pub title: String,
     pub body: String,
@@ -51,6 +58,9 @@ pub struct NewVersionRecord {
 pub struct PromptRowRecord {
     pub id: i64,
     pub uuid: String,
+    pub sync_id: String,
+    /// Revisión local monótona (D-42).
+    pub rev: i64,
     pub category_id: Option<i64>,
     pub current_version_number: i64,
     pub title: String,
@@ -335,6 +345,8 @@ pub struct SearchHit {
 /// Registro para crear una fila `tag`.
 pub struct NewTagRecord {
     pub uuid: String,
+    /// ULID estable que viaja al servidor (D-42).
+    pub sync_id: String,
     pub name: String,
     pub slug: String,
     pub created_at: String,
@@ -344,12 +356,28 @@ pub struct NewTagRecord {
 #[derive(Debug, Clone)]
 pub struct ResolvedTag {
     pub id: i64,
+    /// ULID estable que viaja al servidor (D-42).
+    pub sync_id: String,
+    /// Revisión local vigente tras la resolución.
+    pub rev: i64,
     /// Nombre canónico leído de la fila: puede diferir en capitalización del
     /// de entrada porque `tag.name` es `COLLATE NOCASE` (RN-09).
     pub name: String,
     pub slug: String,
+    pub created_at: String,
+    pub updated_at: String,
     /// `true` si la fila se acabó de crear en esta resolución.
     pub created_now: bool,
+    /// `true` si la fila estaba en papelera y se reactivó (RN-09).
+    pub reactivated: bool,
+}
+
+impl ResolvedTag {
+    /// `true` si la resolución cambió la fila y hay que encolar su sync.
+    #[must_use]
+    pub fn needs_sync(&self) -> bool {
+        self.created_now || self.reactivated
+    }
 }
 
 /// Lectura de una fila `tag` para la UI.
@@ -391,6 +419,9 @@ pub trait TagRepo: Send + Sync {
 
     /// Asigna un conjunto de tags a un prompt e incrementa `usage_count` (D-34).
     ///
+    /// Devuelve los enlaces efectivamente presentes, con su `sync_id`, para
+    /// que el servicio encole las operaciones de sync (D-42).
+    ///
     /// # Errors
     /// [`StorageError`] si la escritura falla.
     async fn attach_tags(
@@ -399,9 +430,11 @@ pub trait TagRepo: Send + Sync {
         prompt_id: i64,
         tag_ids: &[i64],
         now: &str,
-    ) -> Result<(), StorageError>;
+    ) -> Result<Vec<PromptTagLink>, StorageError>;
 
     /// Reemplaza los tags de un prompt y ajusta `usage_count` de forma consistente.
+    ///
+    /// Devuelve los enlaces añadidos y retirados para encolar su sync (D-42).
     ///
     /// # Errors
     /// [`StorageError`] si la escritura falla.
@@ -411,7 +444,7 @@ pub trait TagRepo: Send + Sync {
         prompt_id: i64,
         new_tag_ids: &[i64],
         now: &str,
-    ) -> Result<(), StorageError>;
+    ) -> Result<TagSyncChanges, StorageError>;
 
     /// Decrementa `usage_count` de todos los tags asociados a un prompt antes de borrarlo.
     ///
@@ -435,6 +468,8 @@ pub trait TagRepo: Send + Sync {
 /// Registro para crear una fila `category`.
 pub struct NewCategoryRecord {
     pub uuid: String,
+    /// ULID estable que viaja al servidor (D-42).
+    pub sync_id: String,
     pub name: String,
     pub slug: String,
     pub parent_id: Option<i64>,
@@ -449,10 +484,17 @@ pub struct NewCategoryRecord {
 pub struct CategoryRecord {
     pub id: i64,
     pub uuid: String,
+    /// ULID estable que viaja al servidor (D-42).
+    pub sync_id: String,
+    /// Revisión local monótona (D-42).
+    pub rev: i64,
     pub name: String,
+    pub slug: String,
     pub parent_id: Option<i64>,
     pub path: String,
     pub sort_order: i64,
+    pub created_at: String,
+    pub updated_at: String,
 }
 
 /// Escritura y lectura del árbol de categorías (RF-03).
@@ -516,4 +558,148 @@ pub trait CategoryRepo: Send + Sync {
         transaction: &mut Transaction<'_, Sqlite>,
         id: i64,
     ) -> Result<Option<CategoryRecord>, StorageError>;
+}
+
+// ── RELACIONES PROMPT ↔ TAG SINCRONIZABLES (D-42) ─────────────────────────
+
+/// Enlace `prompt_tag` con su identidad global, para encolar su sync.
+#[derive(Debug, Clone)]
+pub struct PromptTagLink {
+    pub sync_id: String,
+    pub rev: i64,
+    pub prompt_id: i64,
+    pub tag_id: i64,
+    pub tag_sync_id: String,
+    pub assigned_at: String,
+}
+
+/// Cambios de relaciones al reemplazar los tags de un prompt.
+#[derive(Debug, Clone, Default)]
+pub struct TagSyncChanges {
+    pub added: Vec<PromptTagLink>,
+    pub removed: Vec<PromptTagLink>,
+}
+
+// ── OUTBOX LOCAL (D-42.2) ─────────────────────────────────────────────────
+
+/// Operación nueva a encolar dentro de la transacción del caso de uso.
+pub struct NewOutboxOp<'a> {
+    /// ULID idempotente generado por el servicio.
+    pub op_id: &'a str,
+    /// Valor de [`crate::domain::sync::SyncEntityType::as_db`].
+    pub entity_type: &'a str,
+    pub entity_sync_id: &'a str,
+    pub rev: i64,
+    pub deleted_at: Option<&'a str>,
+    /// Snapshot JSON de la entidad (sin secretos).
+    pub payload: &'a str,
+    pub created_at: &'a str,
+}
+
+/// Operación leída del outbox para el futuro cliente HTTP (Fase 3).
+#[derive(Debug, Clone)]
+pub struct OutboxOp {
+    pub op_id: String,
+    pub entity_type: String,
+    pub entity_sync_id: String,
+    pub rev: i64,
+    pub deleted_at: Option<String>,
+    pub payload: String,
+    pub state: String,
+    pub attempt_count: i64,
+    pub last_error: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Cola local de cambios pendientes de enviar (D-42.2).
+#[async_trait]
+pub trait OutboxRepo: Send + Sync {
+    /// Encola una operación. Se llama SIEMPRE dentro de la transacción del
+    /// caso de uso (D-14): si el commit falla, la operación desaparece con él.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la inserción falla.
+    async fn enqueue(
+        &self,
+        transaction: &mut Transaction<'_, Sqlite>,
+        op: &NewOutboxOp<'_>,
+    ) -> Result<(), StorageError>;
+
+    /// Lista operaciones pendientes o fallidas, de la más antigua a la nueva.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_pending(
+        &self,
+        pool: &SqlitePool,
+        limit: i64,
+    ) -> Result<Vec<OutboxOp>, StorageError>;
+
+    /// Marca operaciones como sincronizadas; devuelve cuántas cambiaron.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn mark_synced(
+        &self,
+        pool: &SqlitePool,
+        op_ids: &[String],
+        now: &str,
+    ) -> Result<u64, StorageError>;
+
+    /// Marca una operación como fallida e incrementa su contador de intentos.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn mark_failed(
+        &self,
+        pool: &SqlitePool,
+        op_id: &str,
+        error: &str,
+        now: &str,
+    ) -> Result<bool, StorageError>;
+
+    /// Cuenta operaciones pendientes o fallidas.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn count_pending(&self, pool: &SqlitePool) -> Result<i64, StorageError>;
+}
+
+// ── ESTADO DE SINCRONIZACIÓN (D-42.3) ─────────────────────────────────────
+
+/// Fila única de `sync_state`.
+#[derive(Debug, Clone)]
+pub struct SyncStateRecord {
+    pub device_id: String,
+    pub cursor: Option<String>,
+    pub last_sync_at: Option<String>,
+    pub last_error: Option<String>,
+}
+
+/// Estado persistido del cursor y del dispositivo (D-42.3).
+#[async_trait]
+pub trait SyncStateRepo: Send + Sync {
+    /// Lee la fila única; `None` si la migración no la creó.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn get(&self, pool: &SqlitePool) -> Result<Option<SyncStateRecord>, StorageError>;
+
+    /// Avanza el cursor tras un pull exitoso y limpia el último error.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn update_cursor(
+        &self,
+        pool: &SqlitePool,
+        cursor: Option<&str>,
+        synced_at: &str,
+    ) -> Result<(), StorageError>;
+
+    /// Registra o limpia el último error de sincronización.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la actualización falla.
+    async fn set_error(&self, pool: &SqlitePool, error: Option<&str>) -> Result<(), StorageError>;
 }

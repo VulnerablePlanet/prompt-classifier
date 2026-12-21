@@ -91,6 +91,7 @@ describe('i18n', () => {
       'tag.name.too_long',
       'tag.too_many',
       'prompt.id.invalid',
+      'sync.state_missing',
     ];
 
     for (const code of rustCodes) {

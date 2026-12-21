@@ -5,12 +5,14 @@
 
 pub mod category;
 pub mod fts;
+pub mod outbox;
 pub mod prompt;
 pub mod search;
 pub mod tag;
 
 pub use category::SqliteCategoryRepo;
 pub use fts::SqliteFtsIndex;
+pub use outbox::{SqliteOutboxRepo, SqliteSyncStateRepo};
 pub use prompt::{SqlitePromptReaderRepo, SqlitePromptWriterRepo, SqliteVersionRepo};
 pub use search::SqliteSearchRepo;
 pub use tag::SqliteTagRepo;

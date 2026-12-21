@@ -111,6 +111,140 @@ async fn la_0003_reconstruye_paths_y_desduplica_raices() {
 }
 
 #[tokio::test]
+async fn la_0004_rellena_ulids_y_crea_outbox_y_sync_state() {
+    let (db, db_path, _dir) = base_en_version(3).await;
+    insertar_categoria(&db, 1, None, "Escritura", "/1/").await;
+    sqlx::query(
+        "INSERT INTO tag (id, uuid, name, slug, color, usage_count, status, created_at, updated_at)
+         VALUES (1, 'tag-1', 'Rust', 'rust', NULL, 1, 'active',
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(db.pool())
+    .await
+    .expect("insertar tag legado");
+    sqlx::query(
+        "INSERT INTO prompt
+            (id, uuid, category_id, current_version_number, title, body_preview,
+             status, is_favorite, use_count, created_at, updated_at)
+         VALUES (1, 'prompt-1', 1, 1, 'Título', 'Cuerpo', 'active', 0, 0,
+                 '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z')",
+    )
+    .execute(db.pool())
+    .await
+    .expect("insertar prompt legado");
+    sqlx::query(
+        "INSERT INTO prompt_version
+            (id, prompt_id, version_number, title, body, body_size, token_estimate,
+             change_kind, editor_note, created_at)
+         VALUES (1, 1, 1, 'Título', 'Cuerpo', 6, 2, 'initial', NULL,
+                 '2026-01-01T00:00:00Z')",
+    )
+    .execute(db.pool())
+    .await
+    .expect("insertar versión legada");
+    sqlx::query(
+        "INSERT INTO prompt_tag (prompt_id, tag_id, assigned_at)
+         VALUES (1, 1, '2026-01-01T00:00:00Z')",
+    )
+    .execute(db.pool())
+    .await
+    .expect("insertar enlace legado");
+
+    let outcome = migrator::ensure_schema(db.pool(), &db_path, &SystemClock)
+        .await
+        .expect("migrar a la versión 4");
+    assert!(matches!(
+        outcome,
+        MigrationOutcome::Migrated { from: 3, to: 4 }
+    ));
+
+    const CROCKFORD: &str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let mut all_sync_ids = std::collections::HashSet::new();
+    for table in ["prompt", "category", "tag", "prompt_version", "prompt_tag"] {
+        let sql = format!("SELECT sync_id FROM {table}");
+        let ids: Vec<Option<String>> = sqlx::query_scalar(&sql)
+            .fetch_all(db.pool())
+            .await
+            .expect("leer sync_id");
+        assert_eq!(ids.len(), 1, "una fila legada en {table}");
+        let sync_id = ids[0].clone().expect("sync_id backfilleado");
+        assert_eq!(sync_id.len(), 26, "ULID de 26 caracteres en {table}");
+        assert!(
+            sync_id
+                .bytes()
+                .all(|byte| CROCKFORD.as_bytes().contains(&byte)),
+            "sync_id fuera de Crockford Base32 en {table}: {sync_id}"
+        );
+        assert!(
+            all_sync_ids.insert(sync_id),
+            "sync_id duplicado entre tablas en {table}"
+        );
+
+        let rev: i64 = sqlx::query_scalar(&format!("SELECT rev FROM {table} LIMIT 1"))
+            .fetch_one(db.pool())
+            .await
+            .expect("leer rev");
+        assert_eq!(rev, 1, "rev inicial en {table}");
+        let deleted: i64 = sqlx::query_scalar(&format!(
+            "SELECT COUNT(*) FROM {table} WHERE deleted_at IS NOT NULL"
+        ))
+        .fetch_one(db.pool())
+        .await
+        .expect("contar deleted_at");
+        assert_eq!(deleted, 0, "sin tombstones en {table}");
+    }
+    assert_eq!(all_sync_ids.len(), 5);
+
+    let (uuid, path): (String, String) = sqlx::query_as(
+        "SELECT p.uuid, c.path FROM prompt p JOIN category c ON c.id = p.category_id
+         WHERE p.id = 1",
+    )
+    .fetch_one(db.pool())
+    .await
+    .expect("datos legados intactos");
+    assert_eq!(uuid, "prompt-1");
+    assert_eq!(path, "/1/");
+
+    let state_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sync_state")
+        .fetch_one(db.pool())
+        .await
+        .expect("contar sync_state");
+    assert_eq!(state_rows, 1, "sync_state es una fila única");
+    let (device_id, cursor, last_sync_at, last_error): (
+        String,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as("SELECT device_id, cursor, last_sync_at, last_error FROM sync_state")
+        .fetch_one(db.pool())
+        .await
+        .expect("leer sync_state");
+    assert_eq!(device_id.len(), 26);
+    assert!(device_id
+        .bytes()
+        .all(|byte| CROCKFORD.as_bytes().contains(&byte)));
+    assert_eq!((cursor, last_sync_at, last_error), (None, None, None));
+
+    let outbox_rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outbox")
+        .fetch_one(db.pool())
+        .await
+        .expect("contar outbox");
+    assert_eq!(outbox_rows, 0, "la migración no inventa operaciones");
+
+    let invalid_entity = sqlx::query(
+        "INSERT INTO outbox
+            (op_id, entity_type, entity_sync_id, rev, payload, state, created_at, updated_at)
+         VALUES ('op-1', 'desconocida', 'sync-1', 1, '{}', 'pending', 't', 't')",
+    )
+    .execute(db.pool())
+    .await;
+    assert!(
+        invalid_entity.is_err(),
+        "outbox rechaza entidades fuera del contrato"
+    );
+}
+
+#[tokio::test]
 async fn una_base_de_una_version_mas_nueva_no_arranca() {
     let (db, db_path, _dir) = base_en_version(i64::MAX).await;
     sqlx::query("INSERT INTO schema_version VALUES (9999, 'futura', 'x', 'x')")

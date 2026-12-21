@@ -8,6 +8,7 @@ use sqlx::Row;
 use crate::domain::category::{child_path, validate_category_name};
 use crate::domain::errors::{validate_prompt_body, validate_prompt_title};
 use crate::domain::prompt::sanitize_prompt_body;
+use crate::domain::sync::{new_ulid, SyncEntityType};
 use crate::domain::tag::slugify;
 use crate::dto::{
     PromptVersionDto, VaultCategoryDto, VaultExportDto, VaultImportSummaryDto, VaultPromptDto,
@@ -16,12 +17,17 @@ use crate::dto::{
 use crate::errors::AppError;
 use crate::infrastructure::{clock::Clock, db::Database};
 use crate::repositories::sqlite::{
-    SqliteCategoryRepo, SqliteFtsIndex, SqliteTagRepo, SqliteVersionRepo,
+    SqliteCategoryRepo, SqliteFtsIndex, SqliteOutboxRepo, SqliteTagRepo, SqliteVersionRepo,
 };
 use crate::repositories::{
-    CategoryRepo, FtsIndex, FtsRecord, NewCategoryRecord, NewVersionRecord, TagRepo, VersionRepo,
+    CategoryRepo, FtsIndex, FtsRecord, NewCategoryRecord, NewVersionRecord, OutboxRepo, TagRepo,
+    VersionRepo,
 };
 use crate::services::prompt_writer::{normalize_tag_names, preview_of, token_estimate};
+use crate::services::sync::{
+    enqueue_payload, CategorySyncPayload, PromptSyncPayload, PromptTagSyncPayload, SyncOp,
+    TagSyncPayload, VersionSyncPayload,
+};
 
 #[derive(Clone)]
 pub struct VaultIoService {
@@ -31,6 +37,7 @@ pub struct VaultIoService {
     tags: Arc<dyn TagRepo>,
     versions: Arc<dyn VersionRepo>,
     fts: Arc<dyn FtsIndex>,
+    outbox: Arc<dyn OutboxRepo>,
 }
 
 impl VaultIoService {
@@ -43,6 +50,7 @@ impl VaultIoService {
             tags: Arc::new(SqliteTagRepo),
             versions: Arc::new(SqliteVersionRepo),
             fts: Arc::new(SqliteFtsIndex),
+            outbox: Arc::new(SqliteOutboxRepo),
         }
     }
 
@@ -95,7 +103,7 @@ impl VaultIoService {
                 "SELECT t.name
                  FROM tag t
                  JOIN prompt_tag pt ON pt.tag_id = t.id
-                 WHERE pt.prompt_id = ?1
+                 WHERE pt.prompt_id = ?1 AND pt.deleted_at IS NULL
                  ORDER BY t.name COLLATE NOCASE ASC",
             )
             .bind(prompt_id)
@@ -176,8 +184,14 @@ impl VaultIoService {
         let mut transaction = self.db.begin_write().await?;
         let now = self.clock.now_iso();
 
-        let (cat_ids_by_uuid, cat_names_by_uuid, categories_created) = import_categories(
+        let ImportedCategories {
+            ids_by_uuid: cat_ids_by_uuid,
+            names_by_uuid: cat_names_by_uuid,
+            sync_ids_by_uuid: cat_sync_ids_by_uuid,
+            created: categories_created,
+        } = import_categories(
             &self.categories,
+            &self.outbox,
             &mut transaction,
             &payload.categories,
             &now,
@@ -215,6 +229,10 @@ impl VaultIoService {
                 .as_deref()
                 .and_then(|u| cat_names_by_uuid.get(u).map(String::as_str))
                 .unwrap_or("");
+            let category_sync_id = item
+                .category_uuid
+                .as_deref()
+                .and_then(|u| cat_sync_ids_by_uuid.get(u).cloned());
 
             // La última versión del historial define el estado vigente.
             let latest = item.versions.last().ok_or_else(|| {
@@ -238,14 +256,16 @@ impl VaultIoService {
             };
             let trashed_at = (status == "trashed").then_some(item.updated_at.as_str());
 
+            let prompt_sync_id = new_ulid();
             let prompt_id: i64 = sqlx::query_scalar(
                 "INSERT INTO prompt
-                    (uuid, category_id, current_version_number, title, body_preview,
+                    (uuid, sync_id, category_id, current_version_number, title, body_preview,
                      status, is_favorite, use_count, last_used_at, created_at, updated_at, trashed_at)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                  RETURNING id",
             )
             .bind(&item.uuid)
+            .bind(&prompt_sync_id)
             .bind(category_id)
             .bind(current_version_number)
             .bind(current_title)
@@ -268,22 +288,47 @@ impl VaultIoService {
                     AppError::validation("vault.invalid_prompt", "número de versión inválido", None)
                 })?;
                 let v_size = v_body.len() as i64;
+                let record = NewVersionRecord {
+                    prompt_id,
+                    sync_id: new_ulid(),
+                    version_number: v_num,
+                    title: version.title.trim().to_string(),
+                    body: v_body,
+                    body_size: v_size,
+                    token_estimate: token_estimate(v_size),
+                    change_kind: normalize_change_kind(&version.change_kind),
+                    editor_note: version.editor_note.clone(),
+                    created_at: version.created_at.clone(),
+                };
                 self.versions
-                    .insert_version(
-                        &mut transaction,
-                        &NewVersionRecord {
-                            prompt_id,
-                            version_number: v_num,
-                            title: version.title.trim().to_string(),
-                            body: v_body,
-                            body_size: v_size,
-                            token_estimate: token_estimate(v_size),
-                            change_kind: normalize_change_kind(&version.change_kind),
-                            editor_note: version.editor_note.clone(),
-                            created_at: version.created_at.clone(),
-                        },
-                    )
+                    .insert_version(&mut transaction, &record)
                     .await?;
+
+                // D-42: cada versión importada se encola como entidad inmutable.
+                let version_payload = VersionSyncPayload {
+                    prompt_sync_id: &prompt_sync_id,
+                    version_number: record.version_number,
+                    title: &record.title,
+                    body: &record.body,
+                    body_size: record.body_size,
+                    token_estimate: record.token_estimate,
+                    change_kind: record.change_kind,
+                    editor_note: record.editor_note.as_deref(),
+                    created_at: &record.created_at,
+                };
+                enqueue_payload(
+                    &self.outbox,
+                    &mut transaction,
+                    &SyncOp {
+                        entity: SyncEntityType::PromptVersion,
+                        entity_sync_id: &record.sync_id,
+                        rev: 1,
+                        deleted_at: None,
+                        now: &now,
+                    },
+                    &version_payload,
+                )
+                .await?;
             }
 
             let resolved_tags = self
@@ -291,9 +336,55 @@ impl VaultIoService {
                 .resolve_tags(&mut transaction, &wanted_tags, &now)
                 .await?;
             let tag_ids: Vec<i64> = resolved_tags.iter().map(|t| t.id).collect();
-            self.tags
+            let attached = self
+                .tags
                 .attach_tags(&mut transaction, prompt_id, &tag_ids, &now)
                 .await?;
+
+            // Tags creados/reactivados por la importación.
+            for tag in resolved_tags.iter().filter(|tag| tag.needs_sync()) {
+                let tag_payload = TagSyncPayload {
+                    name: &tag.name,
+                    slug: &tag.slug,
+                    color: None,
+                    status: "active",
+                    created_at: &tag.created_at,
+                    updated_at: &tag.updated_at,
+                };
+                enqueue_payload(
+                    &self.outbox,
+                    &mut transaction,
+                    &SyncOp {
+                        entity: SyncEntityType::Tag,
+                        entity_sync_id: &tag.sync_id,
+                        rev: tag.rev,
+                        deleted_at: None,
+                        now: &now,
+                    },
+                    &tag_payload,
+                )
+                .await?;
+            }
+            for link in &attached {
+                let link_payload = PromptTagSyncPayload {
+                    prompt_sync_id: &prompt_sync_id,
+                    tag_sync_id: &link.tag_sync_id,
+                    assigned_at: &link.assigned_at,
+                };
+                enqueue_payload(
+                    &self.outbox,
+                    &mut transaction,
+                    &SyncOp {
+                        entity: SyncEntityType::PromptTag,
+                        entity_sync_id: &link.sync_id,
+                        rev: link.rev,
+                        deleted_at: None,
+                        now: &now,
+                    },
+                    &link_payload,
+                )
+                .await?;
+            }
 
             let tags_csv = resolved_tags
                 .iter()
@@ -313,6 +404,33 @@ impl VaultIoService {
                 )
                 .await?;
 
+            // D-42: snapshot del prompt importado (rev 1).
+            let tag_names: Vec<String> = resolved_tags.iter().map(|tag| tag.name.clone()).collect();
+            let prompt_payload = PromptSyncPayload {
+                title: current_title,
+                body: &current_body,
+                category_sync_id: category_sync_id.as_deref(),
+                tags: &tag_names,
+                is_favorite: item.is_favorite,
+                status,
+                current_version_number,
+                created_at: &item.created_at,
+                updated_at: &item.updated_at,
+            };
+            enqueue_payload(
+                &self.outbox,
+                &mut transaction,
+                &SyncOp {
+                    entity: SyncEntityType::Prompt,
+                    entity_sync_id: &prompt_sync_id,
+                    rev: 1,
+                    deleted_at: None,
+                    now: &now,
+                },
+                &prompt_payload,
+            )
+            .await?;
+
             prompts_imported += 1;
         }
 
@@ -326,27 +444,40 @@ impl VaultIoService {
     }
 }
 
+struct ImportedCategories {
+    ids_by_uuid: HashMap<String, i64>,
+    names_by_uuid: HashMap<String, String>,
+    sync_ids_by_uuid: HashMap<String, String>,
+    created: i64,
+}
+
 async fn import_categories(
     repo: &Arc<dyn CategoryRepo>,
+    outbox: &Arc<dyn OutboxRepo>,
     transaction: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     categories: &[VaultCategoryDto],
     now: &str,
-) -> Result<(HashMap<String, i64>, HashMap<String, String>, i64), AppError> {
+) -> Result<ImportedCategories, AppError> {
     let mut ids_by_uuid: HashMap<String, i64> = HashMap::new();
     let mut paths_by_id: HashMap<i64, String> = HashMap::new();
     let mut names_by_uuid: HashMap<String, String> = HashMap::new();
+    let mut sync_ids_by_id: HashMap<i64, String> = HashMap::new();
+    let mut sync_ids_by_uuid: HashMap<String, String> = HashMap::new();
 
-    let existing = sqlx::query("SELECT id, uuid, name, path FROM category")
+    let existing = sqlx::query("SELECT id, uuid, sync_id, name, path FROM category")
         .fetch_all(&mut **transaction)
         .await?;
     for row in existing {
         let id: i64 = row.get("id");
         let uuid: String = row.get("uuid");
+        let sync_id: String = row.get("sync_id");
         let name: String = row.get("name");
         let path: String = row.get("path");
         ids_by_uuid.insert(uuid.clone(), id);
         paths_by_id.insert(id, path);
-        names_by_uuid.insert(uuid, name);
+        names_by_uuid.insert(uuid.clone(), name);
+        sync_ids_by_id.insert(id, sync_id.clone());
+        sync_ids_by_uuid.insert(uuid, sync_id);
     }
 
     let mut remaining: Vec<&VaultCategoryDto> = categories.iter().collect();
@@ -382,19 +513,24 @@ async fn import_categories(
                     ids_by_uuid.insert(cat.uuid.clone(), record.id);
                     paths_by_id.insert(record.id, record.path);
                     names_by_uuid.insert(cat.uuid.clone(), record.name);
+                    sync_ids_by_id.insert(record.id, record.sync_id.clone());
+                    sync_ids_by_uuid.insert(cat.uuid.clone(), record.sync_id);
                 }
                 progressed = true;
                 continue;
             }
 
             let sort_order: i64 = cat.sort_order.0.parse().unwrap_or(0);
+            let slug = slugify(name);
+            let sync_id = new_ulid();
             let id = repo
                 .create_category(
                     transaction,
                     &NewCategoryRecord {
                         uuid: cat.uuid.clone(),
+                        sync_id: sync_id.clone(),
                         name: name.to_string(),
-                        slug: slugify(name),
+                        slug: slug.clone(),
                         parent_id,
                         path: "/".to_string(),
                         sort_order,
@@ -408,9 +544,37 @@ async fn import_categories(
             let path = child_path(parent_path, id);
             repo.update_path(transaction, id, &path, now).await?;
 
+            // D-42: la categoría importada nace con rev 1 y se encola con el
+            // path final ya calculado.
+            let parent_sync_id = parent_id.and_then(|pid| sync_ids_by_id.get(&pid).cloned());
+            let payload = CategorySyncPayload {
+                name,
+                slug: &slug,
+                parent_sync_id: parent_sync_id.as_deref(),
+                path: &path,
+                sort_order,
+                created_at: now,
+                updated_at: now,
+            };
+            enqueue_payload(
+                outbox,
+                transaction,
+                &SyncOp {
+                    entity: SyncEntityType::Category,
+                    entity_sync_id: &sync_id,
+                    rev: 1,
+                    deleted_at: None,
+                    now,
+                },
+                &payload,
+            )
+            .await?;
+
             ids_by_uuid.insert(cat.uuid.clone(), id);
             paths_by_id.insert(id, path);
             names_by_uuid.insert(cat.uuid.clone(), name.to_string());
+            sync_ids_by_id.insert(id, sync_id.clone());
+            sync_ids_by_uuid.insert(cat.uuid.clone(), sync_id);
             created += 1;
             progressed = true;
         }
@@ -425,7 +589,12 @@ async fn import_categories(
         remaining = next_round;
     }
 
-    Ok((ids_by_uuid, names_by_uuid, created))
+    Ok(ImportedCategories {
+        ids_by_uuid,
+        names_by_uuid,
+        sync_ids_by_uuid,
+        created,
+    })
 }
 
 fn normalize_change_kind(raw: &str) -> &'static str {

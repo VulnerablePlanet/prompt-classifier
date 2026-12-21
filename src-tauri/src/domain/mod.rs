@@ -8,4 +8,5 @@ pub mod errors;
 pub mod excerpt;
 pub mod prompt;
 pub mod search;
+pub mod sync;
 pub mod tag;

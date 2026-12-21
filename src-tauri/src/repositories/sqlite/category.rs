@@ -19,11 +19,12 @@ impl CategoryRepo for SqliteCategoryRepo {
         let parent: Option<i64> = record.parent_id;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO category
-                (uuid, parent_id, name, slug, path, sort_order, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?7)
+                (uuid, sync_id, parent_id, name, slug, path, sort_order, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)
              RETURNING id",
         )
         .bind(&record.uuid)
+        .bind(&record.sync_id)
         .bind(parent)
         .bind(&record.name)
         .bind(&record.slug)
@@ -40,24 +41,15 @@ impl CategoryRepo for SqliteCategoryRepo {
         pool: &sqlx::SqlitePool,
     ) -> Result<Vec<CategoryRecord>, StorageError> {
         let rows = sqlx::query(
-            "SELECT id, uuid, name, parent_id, path, sort_order
+            "SELECT id, uuid, sync_id, rev, name, slug, parent_id, path, sort_order,
+                    created_at, updated_at
              FROM category
              ORDER BY path ASC, sort_order ASC",
         )
         .fetch_all(pool)
         .await?;
 
-        let categories = rows
-            .into_iter()
-            .map(|row| CategoryRecord {
-                id: row.get("id"),
-                uuid: row.get("uuid"),
-                name: row.get("name"),
-                parent_id: row.get("parent_id"),
-                path: row.get("path"),
-                sort_order: row.get("sort_order"),
-            })
-            .collect();
+        let categories = rows.into_iter().map(map_category_row).collect();
 
         Ok(categories)
     }
@@ -101,7 +93,8 @@ impl CategoryRepo for SqliteCategoryRepo {
         id: i64,
     ) -> Result<Option<CategoryRecord>, StorageError> {
         let row = sqlx::query(
-            "SELECT id, uuid, name, parent_id, path, sort_order
+            "SELECT id, uuid, sync_id, rev, name, slug, parent_id, path, sort_order,
+                    created_at, updated_at
              FROM category
              WHERE id = ?1",
         )
@@ -109,15 +102,22 @@ impl CategoryRepo for SqliteCategoryRepo {
         .fetch_optional(&mut **transaction)
         .await?;
 
-        let record = row.map(|row| CategoryRecord {
-            id: row.get("id"),
-            uuid: row.get("uuid"),
-            name: row.get("name"),
-            parent_id: row.get("parent_id"),
-            path: row.get("path"),
-            sort_order: row.get("sort_order"),
-        });
+        Ok(row.map(map_category_row))
+    }
+}
 
-        Ok(record)
+fn map_category_row(row: sqlx::sqlite::SqliteRow) -> CategoryRecord {
+    CategoryRecord {
+        id: row.get("id"),
+        uuid: row.get("uuid"),
+        sync_id: row.get("sync_id"),
+        rev: row.get("rev"),
+        name: row.get("name"),
+        slug: row.get("slug"),
+        parent_id: row.get("parent_id"),
+        path: row.get("path"),
+        sort_order: row.get("sort_order"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
     }
 }
