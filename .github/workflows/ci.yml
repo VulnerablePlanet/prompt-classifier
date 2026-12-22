@@ -55,6 +55,40 @@ jobs:
       - run: cargo test
         working-directory: src-tauri
 
+  server:
+    name: Server (fmt, clippy, test)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: promptvault
+          POSTGRES_PASSWORD: promptvault
+          POSTGRES_DB: promptvault_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://promptvault:promptvault@127.0.0.1:5432/promptvault_test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - run: cargo fmt --check
+        working-directory: server
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: server
+      - run: cargo test
+        working-directory: server
+
   bindings:
     name: IPC Bindings Sync
     runs-on: ubuntu-latest

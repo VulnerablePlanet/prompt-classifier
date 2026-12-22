@@ -33,3 +33,6 @@ Thumbs.db
 # Cobertura
 coverage/
 *.profraw
+
+# Outbox de correo de desarrollo del servidor
+server-outbox/
