@@ -1,19 +1,42 @@
 openapi: 3.1.0
 info:
   title: PromptVault Community API
-  version: 0.1.0-draft
+  version: 0.1.0
   description: |
-    Contrato esqueleto de la API `/v1` del Modo Comunidad (Fase 0).
-    Se implementa en Fase 3 con Rust + Axum + SQLx + PostgreSQL.
-    El modo local de la app no llama a esta API salvo que el usuario
-    active explícitamente el Modo Comunidad (ADR-039).
-    Convenciones: JSON, fechas ISO-8601 UTC con milisegundos, IDs ULID como
-    texto, errores con `code` estable (`{ error: { code, message, field? } }`).
+    Contrato HTTP `/v1` del Modo Comunidad de PromptVault. Implementado en
+    Fase 3 con Rust + Axum + SQLx + PostgreSQL (`server/`, ADR-045).
+
+    La app en modo local NO llama a esta API ni conoce sus tokens: el Modo
+    Comunidad es opt-in y los tokens viven únicamente en el almacén seguro
+    del sistema operativo, nunca en el WebView ni en logs.
+
+    Convenciones:
+    - JSON; fechas ISO-8601 UTC con milisegundos (`YYYY-MM-DDTHH:MM:SS.mmmZ`);
+    - IDs ULID en texto (26 caracteres);
+    - errores con sobre estable `{ error: { code, message, field? } }`;
+    - las respuestas de auth, cuenta, mutaciones comunitarias y errores
+      llevan `Cache-Control: no-store`;
+    - cuerpo máximo 2 MiB (`413 request.too_large`), `Content-Type:
+      application/json` obligatorio en peticiones con cuerpo (`415
+      request.unsupported_media_type`);
+    - límite de tasa por IP y categoría → `429` con `Retry-After` y códigos
+      `rate_limited` o `auth.locked`; el login también bloquea la cuenta
+      temporalmente tras fallos repetidos (`auth.locked`);
+    - los conflictos de sincronización NO son errores HTTP: se devuelven en
+      `200` dentro de `conflicts` (ver `SyncPushResponse`).
+    - códigos de error principales: `validation.invalid`,
+      `auth.invalid_credentials`, `auth.email_not_verified`,
+      `auth.invalid_refresh`, `auth.invalid_token`, `auth.locked`,
+      `auth.unauthorized`, `rate_limited`, `community.already_published`,
+      `community.publish_quota`, `community.forbidden`,
+      `community.not_found`, `reports.target_not_found`,
+      `request.unsupported_media_type`, `request.too_large`, `internal`,
+      `service.unavailable`.
 servers:
-  - url: https://api.promptvault.example
-    description: Placeholder; el dominio definitivo se fija antes de Fase 3
   - url: http://localhost:8080
     description: Desarrollo local
+  - url: https://api.promptvault.example
+    description: Placeholder; el dominio definitivo se fija al desplegar
 tags:
   - name: auth
   - name: account
@@ -38,22 +61,30 @@ paths:
                   status:
                     type: string
                     const: ok
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          description: Base de datos no disponible
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /v1/auth/register:
     post:
       tags: [auth]
       summary: Crea una cuenta y envía verificación de email
+      description: |
+        Respuesta uniforme `202` sin cuerpo tanto si el email es nuevo como si
+        ya existía (no enumera cuentas). No emite tokens: el usuario debe
+        verificar el email y luego iniciar sesión.
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/RegisterRequest' }
       responses:
-        '201':
-          description: Cuenta creada (respuesta uniforme, no revela duplicados)
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/AuthSession' }
+        '202':
+          description: Solicitud aceptada (cuerpo vacío, sin tokens)
         '400':
           $ref: '#/components/responses/ValidationError'
         '429':
@@ -74,8 +105,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthSession' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: Credenciales inválidas (`auth.invalid_credentials`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '403':
+          description: Credenciales válidas pero email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -83,6 +124,10 @@ paths:
     post:
       tags: [auth]
       summary: Rota el refresh token y emite un nuevo par
+      description: |
+        El refresh token es opaco, de un solo uso y rota en familia. Reutilizar
+        uno ya rotado revoca la sesión y todos sus refresh tokens
+        (`401 auth.invalid_refresh`).
       requestBody:
         required: true
         content:
@@ -100,13 +145,20 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AuthSession' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
-          $ref: '#/components/responses/Unauthorized'
+          description: Refresh token inválido, usado o expirado (`auth.invalid_refresh`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /v1/auth/logout:
     post:
       tags: [auth]
-      summary: Revoca el refresh token actual
+      summary: Revoca la sesión actual y su refresh token
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -120,6 +172,8 @@ paths:
       responses:
         '204':
           description: Sesión revocada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /v1/auth/verify-email:
     post:
@@ -138,7 +192,12 @@ paths:
         '204':
           description: Email verificado
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Token inválido, usado o expirado (`auth.invalid_token`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /v1/auth/password/forgot:
     post:
@@ -152,10 +211,12 @@ paths:
               type: object
               required: [email]
               properties:
-                email: { type: string, format: email }
+                email: { type: string, format: email, maxLength: 254 }
       responses:
         '202':
-          description: Solicitud aceptada
+          description: Solicitud aceptada (cuerpo vacío; no revela si existe la cuenta)
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -163,6 +224,7 @@ paths:
     post:
       tags: [auth]
       summary: Restablece contraseña con token de un solo uso
+      description: Al completarse revoca todas las sesiones y refresh tokens del usuario.
       requestBody:
         required: true
         content:
@@ -177,7 +239,12 @@ paths:
         '204':
           description: Contraseña actualizada y sesiones revocadas
         '400':
-          $ref: '#/components/responses/ValidationError'
+          description: Token inválido/expirado (`auth.invalid_token`, campo `token`) o contraseña inválida
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '429':
+          $ref: '#/components/responses/RateLimited'
 
   /v1/me:
     get:
@@ -192,15 +259,36 @@ paths:
               schema: { $ref: '#/components/schemas/User' }
         '401':
           $ref: '#/components/responses/Unauthorized'
+    delete:
+      tags: [account]
+      summary: Elimina la cuenta (anonimiza contenido público y revoca sesiones)
+      description: |
+        Elimina datos personales y de sincronización en cascada. El contenido
+        comunitario ya publicado se conserva anonimizado (`authorId = null`,
+        `authorName = "Cuenta eliminada"`) y los reportes emitidos quedan sin
+        vínculo personal. Registra auditoría `account.deleted` sin PII.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '204':
+          description: Cuenta eliminada
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /v1/me/export:
     post:
       tags: [account]
-      summary: Inicia/entrega exportación de datos de la cuenta (GDPR)
+      summary: Exporta los datos de la cuenta (GDPR)
+      description: |
+        Devuelve en el momento un JSON con perfil, datos de sincronización y
+        contenido comunitario/reportes propios. Nunca incluye hashes de
+        contraseña, tokens ni secretos.
       security: [{ bearerAuth: [] }]
       responses:
-        '202':
-          description: Exportación en preparación
+        '200':
+          description: 'Exportación completa (`Cache-Control: no-store`)'
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AccountExport' }
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -217,22 +305,15 @@ paths:
               schema:
                 type: array
                 items: { $ref: '#/components/schemas/Session' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
     delete:
       tags: [account]
-      summary: Cierra todas las sesiones del usuario
+      summary: Cierra todas las sesiones del usuario (incluida la actual)
       security: [{ bearerAuth: [] }]
       responses:
         '204':
-          description: Sesiones revocadas
-
-  /v1/me:
-    delete:
-      tags: [account]
-      summary: Elimina la cuenta (anonimiza contenido público y revoca sesiones)
-      security: [{ bearerAuth: [] }]
-      responses:
-        '204':
-          description: Cuenta eliminada
+          description: Sesiones y refresh tokens revocados
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -240,6 +321,25 @@ paths:
     post:
       tags: [sync]
       summary: Envía cambios locales pendientes (outbox) en lote idempotente
+      description: |
+        Requiere email verificado. Cada `opId` es idempotente: reenviarla
+        devuelve el mismo resultado (`accepted` o el mismo conflicto). Los
+        pushes del mismo usuario se serializan.
+
+        Reglas de conflicto devueltas en `200` (`conflicts[]`):
+        - `body_diverged`: otro dispositivo editó el cuerpo sobre la misma
+          versión (`currentVersionNumber` igual, cuerpo distinto, dispositivo
+          distinto). El servidor conserva su copia; resolución manual.
+        - `versioned_duplicate`: `prompt_version` ya existe con otro contenido,
+          o `prompt_tag` duplica una relación `(promptSyncId, tagSyncId)` con
+          otra identidad. Las versiones son inmutables (unión).
+        - `tombstone_vs_edit`: edición concurrente/posterior contra un borrado
+          confirmado (`rev >= remoteRev` sobre un tombstone).
+
+        El borrado de un prompt crea un tombstone; una edición con
+        `currentVersionNumber` mayor que la del tombstone lo restaura. Los
+        metadatos (`isFavorite`, `status`, `updatedAt`) de una base de
+        contenido antigua no pisan título, cuerpo ni versión vigentes.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -248,53 +348,74 @@ paths:
             schema: { $ref: '#/components/schemas/SyncPushRequest' }
       responses:
         '200':
-          description: Resultado por operación y nuevo cursor
+          description: Resultado por operación y nuevo cursor (incluye conflictos de dominio)
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SyncPushResponse' }
-        '409':
-          description: Conflicto que requiere resolución manual
-          content:
-            application/json:
-              schema: { $ref: '#/components/schemas/SyncConflict' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
 
   /v1/sync/pull:
     get:
       tags: [sync]
       summary: Descarga cambios del servidor desde un cursor
+      description: |
+        Requiere email verificado. Devuelve la unión de cambios de las cinco
+        entidades (`prompt`, `prompt_version`, `category`, `tag`,
+        `prompt_tag`) ordenada por `serverRev` ascendente y aislada por
+        usuario. El cursor es opaco: base64url sin padding de `r:<serverRev>`.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: cursor
           in: query
+          description: Cursor opaco devuelto por un pull/push anterior
           schema: { type: string }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
       responses:
         '200':
-          description: Lote de cambios y cursor siguiente
+          description: Lote de cambios, cursor siguiente y `hasMore`
           content:
             application/json:
               schema: { $ref: '#/components/schemas/SyncPullResponse' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /v1/community/prompts:
     get:
       tags: [community]
       summary: Explora/busca prompts comunitarios publicados
+      description: |
+        Solo devuelve snapshots con `status = published`. `q` busca en título
+        y cuerpo (ILIKE con comodines escapados, máx. 200). `sort=relevance`
+        usa similitud de trigramas. Cursor opaco base64url de `o:<offset>`.
       parameters:
         - name: q
           in: query
           schema: { type: string, maxLength: 200 }
         - name: category
           in: query
-          schema: { type: string }
+          schema: { type: string, maxLength: 120 }
         - name: tag
           in: query
-          schema: { type: string }
+          schema: { type: string, maxLength: 64 }
         - name: sort
           in: query
           schema: { type: string, enum: [recent, popular, relevance], default: recent }
@@ -309,18 +430,21 @@ paths:
           description: Página del catálogo (solo texto plano, sin HTML)
           content:
             application/json:
-              schema:
-                type: object
-                required: [items, nextCursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: '#/components/schemas/CommunityPromptSummary' }
-                  nextCursor:
-                    type: [string, 'null']
+              schema: { $ref: '#/components/schemas/CommunityPromptPage' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
     post:
       tags: [community]
       summary: Publica un snapshot inmutable de un prompt (requiere email verificado)
+      description: |
+        Publicación explícita de un snapshot (título, cuerpo, tags, categoría y
+        licencia). El cuerpo se guarda como texto plano saneado (sin caracteres
+        de control salvo salto de línea/tab). Tags deduplicados y ordenados.
+        El autor se muestra como seudónimo `Usuario <8 primeros del ULID>`.
+        Cuota diaria UTC por autor (`community.publish_quota`, 429 con
+        `Retry-After`), sin contar los retirados. Misma terna
+        `(autor, localSyncId, versionNumber)` publicada → `409
+        community.already_published`.
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -335,6 +459,18 @@ paths:
               schema: { $ref: '#/components/schemas/CommunityPrompt' }
         '400':
           $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '409':
+          description: Esa versión del prompt ya está publicada (`community.already_published`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -354,10 +490,17 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/CommunityPrompt' }
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: No existe o no está publicado (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     patch:
       tags: [community]
       summary: Actualiza metadatos del snapshot publicado (título/tags/licencia)
+      description: |
+        Solo el autor puede editar. Requiere email verificado. Al menos un campo
+        (`title`, `tags` o `license`); un cuerpo vacío devuelve `400` con campo
+        `body`. El cuerpo del prompt no se edita: se republica un snapshot nuevo.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: id
@@ -375,11 +518,27 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommunityPrompt' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: No es el autor (`community.forbidden`) o email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: No existe o fue retirado (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     delete:
       tags: [community]
       summary: Retira el snapshot publicado por el autor
+      description: |
+        Tombstone lógico (`status = removed`, `removedAt`); idempotente tras
+        la primera retirada. Solo el autor. Tras retirarlo, la misma versión de
+        origen puede volver a publicarse.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: id
@@ -388,14 +547,29 @@ paths:
           schema: { type: string }
       responses:
         '204':
-          description: Retirado
+          description: Retirado (o ya estaba retirado)
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
-          $ref: '#/components/responses/Forbidden'
+          description: No es el autor (`community.forbidden`) o email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: No existe (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /v1/community/prompts/{id}/copy:
     post:
       tags: [community]
       summary: Registra que un usuario copió un prompt comunitario (contador idempotente)
+      description: |
+        Basta sesión autenticada (no exige email verificado). El contador
+        `copyCount` se incrementa una sola vez por
+        `(prompt, usuario, clientEventId)`; reintentos del mismo evento → 204
+        sin incremento.
       security: [{ bearerAuth: [] }]
       parameters:
         - name: id
@@ -410,17 +584,32 @@ paths:
               type: object
               required: [clientEventId]
               properties:
-                clientEventId: { type: string }
+                clientEventId: { type: string, minLength: 1, maxLength: 128 }
       responses:
         '204':
-          description: Copia registrada
+          description: Copia registrada (o reintento idempotente)
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '404':
-          $ref: '#/components/responses/NotFound'
+          description: Prompt inexistente o no publicado (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
 
   /v1/reports:
     post:
       tags: [reports]
       summary: Reporta un prompt comunitario para moderación
+      description: |
+        Requiere email verificado. Idempotente mientras el mismo reportero tenga
+        un reporte abierto o en revisión sobre el mismo prompt (devuelve el
+        existente con `201`). Gravedad: `malware`, `copyright` y
+        `personal_data` → `high`; `abusive` → `medium`; resto → `low`.
+        Ocultación preventiva automática si la gravedad es `high` o si el
+        número de reportes abiertos alcanza `AUTO_HIDE_REPORT_THRESHOLD`
+        (registra `moderation_actions` y auditoría sin PII).
       security: [{ bearerAuth: [] }]
       requestBody:
         required: true
@@ -429,7 +618,7 @@ paths:
             schema: { $ref: '#/components/schemas/CreateReportRequest' }
       responses:
         '201':
-          description: Reporte recibido
+          description: Reporte registrado (o reporte abierto existente)
           content:
             application/json:
               schema:
@@ -438,6 +627,20 @@ paths:
                 properties:
                   id: { type: string }
                   status: { type: string, enum: [open, reviewing, resolved, dismissed] }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404':
+          description: Prompt inexistente o retirado (`reports.target_not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
         '429':
           $ref: '#/components/responses/RateLimited'
 
@@ -455,7 +658,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     Unauthorized:
-      description: No autenticado o token inválido
+      description: No autenticado, token inválido, sesión revocada o cuenta eliminada
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
@@ -469,8 +672,13 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    PayloadTooLarge:
+      description: Cuerpo superior a 2 MiB (`request.too_large`)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/ErrorEnvelope' }
     RateLimited:
-      description: Demasiadas solicitudes; reintentar con backoff
+      description: Demasiadas solicitudes o cuenta bloqueada temporalmente; reintentar con backoff
       headers:
         Retry-After:
           schema: { type: integer }
@@ -494,6 +702,7 @@ components:
             message: { type: string }
             field:
               type: [string, 'null']
+              description: Campo culpable en errores de validación (p. ej. `operations[0].payload.body`)
     StrongPassword:
       type: string
       minLength: 12
@@ -526,7 +735,7 @@ components:
           description: JWT corto (~15 min). El cliente lo mantiene en el almacén seguro del SO.
         refreshToken:
           type: string
-          description: Token opaco rotativo. Nunca se registra en logs ni viaja al WebView.
+          description: Token opaco rotativo de un solo uso. Nunca se registra en logs ni viaja al WebView.
         expiresIn: { type: integer, description: Segundos de vida del access token }
         user: { $ref: '#/components/schemas/User' }
     User:
@@ -547,6 +756,99 @@ components:
         current: { type: boolean }
         userAgent: { type: [string, 'null'] }
 
+    ExportSyncRecord:
+      type: object
+      required: [syncId, rev, serverRev, updatedAt, deletedAt, lastDeviceId, payload]
+      properties:
+        syncId: { type: string }
+        rev: { type: integer }
+        serverRev: { type: integer }
+        updatedAt: { type: string, format: date-time }
+        deletedAt: { type: [string, 'null'], format: date-time }
+        lastDeviceId: { type: string }
+        payload:
+          type: object
+          additionalProperties: true
+    ExportCommunityPrompt:
+      type: object
+      required:
+        - id
+        - localSyncId
+        - sourceVersionNumber
+        - title
+        - body
+        - excerpt
+        - license
+        - status
+        - copyCount
+        - publishedAt
+        - updatedAt
+        - tags
+      properties:
+        id: { type: string }
+        localSyncId: { type: string }
+        sourceVersionNumber: { type: integer }
+        title: { type: string }
+        body: { type: string }
+        excerpt: { type: string }
+        category: { type: [string, 'null'] }
+        license: { type: string }
+        status: { type: string }
+        copyCount: { type: integer }
+        publishedAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        removedAt: { type: [string, 'null'], format: date-time }
+        tags:
+          type: array
+          items: { type: string }
+    ExportReport:
+      type: object
+      required: [id, communityPromptId, reason, detail, severity, status, createdAt, resolvedAt]
+      properties:
+        id: { type: string }
+        communityPromptId: { type: string }
+        reason: { type: string }
+        detail: { type: [string, 'null'] }
+        severity: { type: string, enum: [low, medium, high] }
+        status: { type: string }
+        createdAt: { type: string, format: date-time }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+    AccountExport:
+      type: object
+      required: [exportedAt, user, sync, community]
+      properties:
+        exportedAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+        sync:
+          type: object
+          required: [prompts, promptVersions, categories, tags, promptTags]
+          properties:
+            prompts:
+              type: array
+              items: { $ref: '#/components/schemas/ExportSyncRecord' }
+            promptVersions:
+              type: array
+              items: { $ref: '#/components/schemas/ExportSyncRecord' }
+            categories:
+              type: array
+              items: { $ref: '#/components/schemas/ExportSyncRecord' }
+            tags:
+              type: array
+              items: { $ref: '#/components/schemas/ExportSyncRecord' }
+            promptTags:
+              type: array
+              items: { $ref: '#/components/schemas/ExportSyncRecord' }
+        community:
+          type: object
+          required: [prompts, reports]
+          properties:
+            prompts:
+              type: array
+              items: { $ref: '#/components/schemas/ExportCommunityPrompt' }
+            reports:
+              type: array
+              items: { $ref: '#/components/schemas/ExportReport' }
+
     SyncEntityType:
       type: string
       enum: [prompt, prompt_version, category, tag, prompt_tag]
@@ -565,11 +867,20 @@ components:
         payload:
           type: object
           additionalProperties: true
+          description: |
+            Snapshot de la entidad (≤128 KiB). `prompt` exige `title` y `body`
+            no vacíos y `currentVersionNumber >= 1`; `prompt_version` exige
+            `promptSyncId` y `versionNumber >= 1`; los tags de `prompt` son
+            cadenas no vacías de ≤64 y máximo 32.
     SyncPushRequest:
       type: object
       required: [deviceId, operations]
       properties:
-        deviceId: { type: string }
+        deviceId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_-]+$'
         operations:
           type: array
           maxItems: 100
@@ -589,15 +900,9 @@ components:
         conflicts:
           type: array
           items: { $ref: '#/components/schemas/SyncConflictItem' }
-        cursor: { type: string }
-    SyncConflict:
-      type: object
-      required: [error, conflicts]
-      properties:
-        error: { $ref: '#/components/schemas/ErrorEnvelope/properties/error' }
-        conflicts:
-          type: array
-          items: { $ref: '#/components/schemas/SyncConflictItem' }
+        cursor:
+          type: string
+          description: Cursor opaco (base64url sin padding de `r:<serverRev>`) tras el lote
     SyncConflictItem:
       type: object
       required: [syncId, reason, localRev, remoteRev]
@@ -616,7 +921,7 @@ components:
           type: array
           items:
             type: object
-            required: [entityType, syncId, serverRev, payload]
+            required: [entityType, syncId, serverRev, deletedAt, payload]
             properties:
               entityType: { $ref: '#/components/schemas/SyncEntityType' }
               syncId: { type: string }
@@ -625,7 +930,9 @@ components:
               payload:
                 type: object
                 additionalProperties: true
-        cursor: { type: string }
+        cursor:
+          type: string
+          description: Cursor para el siguiente pull (mismo formato opaco)
         hasMore: { type: boolean }
 
     CommunityPromptSummary:
@@ -634,8 +941,10 @@ components:
       properties:
         id: { type: string }
         title: { type: string, maxLength: 200 }
-        excerpt: { type: string, maxLength: 500 }
-        authorName: { type: string }
+        excerpt: { type: string, maxLength: 280 }
+        authorName:
+          type: string
+          description: Seudónimo `Usuario <8 primeros caracteres del ULID>` o `Cuenta eliminada`
         tags:
           type: array
           items: { type: string }
@@ -658,37 +967,56 @@ components:
               type: string
               enum: [published, hidden, removed, pending_review]
             currentVersionNumber: { type: integer, minimum: 1 }
+    CommunityPromptPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CommunityPromptSummary' }
+        nextCursor:
+          type: [string, 'null']
+          description: Cursor opaco base64url de `o:<offset>`; `null` si no hay más
     PublishPromptRequest:
       type: object
-      required: [localSyncId, versionNumber, title, body, tags, license]
+      required: [localSyncId, versionNumber, title, body, license]
       properties:
         localSyncId: { type: string, description: ULID del prompt local de origen }
         versionNumber: { type: integer, minimum: 1 }
-        title: { type: string, maxLength: 200 }
-        body: { type: string, minLength: 1, maxLength: 32768 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        body:
+          type: string
+          minLength: 1
+          maxLength: 32768
+          description: Texto plano; los caracteres de control salvo `\n`/`\t` se eliminan
         category: { type: [string, 'null'], maxLength: 120 }
         tags:
           type: array
           maxItems: 32
-          items: { type: string, maxLength: 64 }
+          default: []
+          description: Se recortan y deduplican preservando el orden
+          items: { type: string, minLength: 1, maxLength: 64 }
         license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
     CommunityPromptPatch:
       type: object
+      minProperties: 1
+      description: Al menos uno de `title`, `tags` o `license`; vacío → 400 (campo `body`)
       properties:
-        title: { type: string, maxLength: 200 }
+        title: { type: string, minLength: 1, maxLength: 200 }
         tags:
           type: array
           maxItems: 32
-          items: { type: string, maxLength: 64 }
+          items: { type: string, minLength: 1, maxLength: 64 }
         license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
     CreateReportRequest:
       type: object
       required: [communityPromptId, reason]
       properties:
-        communityPromptId: { type: string }
+        communityPromptId: { type: string, description: ULID del prompt comunitario }
         reason:
           type: string
           enum: [spam, abusive, malware, copyright, personal_data, other]
         detail:
-          type: string
+          type: [string, 'null']
           maxLength: 1000
+          description: Se recorta; en blanco se guarda como `null`

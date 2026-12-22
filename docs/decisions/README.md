@@ -57,6 +57,7 @@ su contexto y las alternativas que se descartaron.
 | [adr-042](adr-042.md) | D-42 — sync local-first con SQLite, tombstones y versiones inmutables | Aceptada |
 | [adr-043](adr-043.md) | D-43 — publicación por snapshot inmutable y moderación posterior      | Aceptada |
 | [adr-044](adr-044.md) | D-44 — privacidad v2: modo local intacto y comunidad opt-in           | Aceptada |
+| [adr-045](adr-045.md) | D-45 — backend `/v1` implementado y contrato HTTP precisado           | Aceptada |
 
 ## Pendientes (sin fuente en este repositorio)
 
