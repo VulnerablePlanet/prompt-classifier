@@ -636,6 +636,25 @@ pub trait OutboxRepo: Send + Sync {
         limit: i64,
     ) -> Result<Vec<OutboxOp>, StorageError>;
 
+    /// Lista operaciones enviables (pendientes o fallidas por error recuperable),
+    /// excluyendo las marcadas con conflicto de dominio que requieren resolución
+    /// manual. Se usa para construir lotes de push sin reintentar conflictos.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_pushable(
+        &self,
+        pool: &SqlitePool,
+        limit: i64,
+    ) -> Result<Vec<OutboxOp>, StorageError>;
+
+    /// Lista las operaciones fallidas por conflicto de dominio con su detalle
+    /// para exponerlas a la UI sin payloads.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_conflicts(&self, pool: &SqlitePool) -> Result<Vec<OutboxOp>, StorageError>;
+
     /// Marca operaciones como sincronizadas; devuelve cuántas cambiaron.
     ///
     /// # Errors
@@ -658,6 +677,14 @@ pub trait OutboxRepo: Send + Sync {
         error: &str,
         now: &str,
     ) -> Result<bool, StorageError>;
+
+    /// Lista los `entity_sync_id` de operaciones fallidas por conflicto de
+    /// dominio (`last_error` empieza con `conflict:`). El pull los excluye para
+    /// no pisar datos locales en conflicto sin resolución manual (D-42).
+    ///
+    /// # Errors
+    /// [`StorageError`] si la consulta falla.
+    async fn list_conflict_sync_ids(&self, pool: &SqlitePool) -> Result<Vec<String>, StorageError>;
 
     /// Cuenta operaciones pendientes o fallidas.
     ///
@@ -702,4 +729,52 @@ pub trait SyncStateRepo: Send + Sync {
     /// # Errors
     /// [`StorageError`] si la actualización falla.
     async fn set_error(&self, pool: &SqlitePool, error: Option<&str>) -> Result<(), StorageError>;
+}
+
+// ── APLICACIÓN DE CAMBIOS REMOTOS (D-42, Fase 3) ──────────────────────────
+
+/// Cambio remoto ya normalizado para aplicarlo a SQLite. El `rev` de la
+/// entidad viaja en el payload cuando el contrato lo incluye; el servidor ya
+/// resolvió LWW y esta capa aplica el estado ganador sin retroceder tombstones
+/// locales en conflicto (esos `sync_id` llegan en `excluded`).
+#[derive(Debug, Clone)]
+pub struct RemoteSyncChange {
+    pub entity_type: crate::domain::sync::SyncEntityType,
+    pub sync_id: String,
+    pub server_rev: i64,
+    pub deleted_at: Option<String>,
+    pub payload: serde_json::Value,
+}
+
+/// Resultado de aplicar un lote de cambios remotos.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SyncApplyReport {
+    pub applied: i64,
+    pub skipped: i64,
+}
+
+/// Entrada de una aplicación de página de pull: cambios, `sync_id` excluidos
+/// por conflicto local, cursor nuevo y marca temporal de aplicación.
+#[derive(Debug, Clone, Copy)]
+pub struct SyncApplyBatch<'a> {
+    pub changes: &'a [RemoteSyncChange],
+    pub excluded: &'a [String],
+    pub cursor: &'a str,
+    pub applied_at: &'a str,
+}
+
+/// Aplicación atómica de páginas de pull sobre las tablas locales (D-42).
+#[async_trait]
+pub trait SyncApplyRepo: Send + Sync {
+    /// Aplica los cambios, reconstruye derivados (paths, uso de tags, FTS) y
+    /// guarda el cursor final en la MISMA transacción. Los `sync_id` en
+    /// `excluded` se omiten para preservar datos locales en conflicto.
+    ///
+    /// # Errors
+    /// [`StorageError`] si la transacción o alguna escritura falla.
+    async fn apply_batch(
+        &self,
+        pool: &SqlitePool,
+        batch: SyncApplyBatch<'_>,
+    ) -> Result<SyncApplyReport, StorageError>;
 }

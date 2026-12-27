@@ -57,10 +57,27 @@ uuid = { version = "1", features = ["v7"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# Modo Comunidad (opt-in, feature `community`, D-39): toda la red y los tokens
+# viven en el núcleo Rust. Sin la feature estas dependencias no se compilan y
+# el modo local no abre ninguna conexión nueva.
+reqwest = { version = "0.13.5", optional = true, default-features = false, features = [
+  "rustls",
+  "json",
+  "query",
+  "charset",
+  "http2",
+  "system-proxy",
+] }
+keyring = { version = "4.2", optional = true, features = ["v1"] }
+regex = { version = "1", optional = true }
+
 [features]
 default = []
 # Producción: el frontend se sirve desde el bundle, no desde el dev server.
 custom-protocol = ["tauri/custom-protocol"]
+# Cliente HTTP, almacén seguro de tokens, auth, sync y catálogo comunitario.
+# Apagada por defecto (v0.2.0): `FEATURE_FLAGS.communityMode === false`.
+community = ["dep:reqwest", "dep:keyring", "dep:regex"]
 
 [dev-dependencies]
 # Tests de integración con base temporal real en archivo (D-23).

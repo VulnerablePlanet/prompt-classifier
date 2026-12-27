@@ -197,7 +197,7 @@ export type CreatePromptInput = {
 	source: CaptureSource,
 };
 
-export type ErrorKind = "validation" | "notfound" | "conflict" | "storage" | "fatal";
+export type ErrorKind = "validation" | "notfound" | "conflict" | "storage" | "fatal" | "network" | "unauthorized" | "ratelimited";
 
 /**
  *  Fragmento plano del excerpt, con su condición de coincidencia.

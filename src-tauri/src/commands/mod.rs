@@ -4,6 +4,8 @@
 //! CERO lógica de negocio acá: si apareciera, es un bug de capa.
 
 pub mod app;
+#[cfg(feature = "community")]
+pub mod community;
 pub mod prompt;
 pub mod taxonomy;
 

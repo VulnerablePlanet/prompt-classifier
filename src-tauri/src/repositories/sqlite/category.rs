@@ -44,6 +44,7 @@ impl CategoryRepo for SqliteCategoryRepo {
             "SELECT id, uuid, sync_id, rev, name, slug, parent_id, path, sort_order,
                     created_at, updated_at
              FROM category
+             WHERE deleted_at IS NULL
              ORDER BY path ASC, sort_order ASC",
         )
         .fetch_all(pool)
@@ -62,12 +63,14 @@ impl CategoryRepo for SqliteCategoryRepo {
     ) -> Result<Option<i64>, StorageError> {
         // RN-10: la unicidad es por (parent_id, name). La columna es `COLLATE
         // NOCASE`, así que alcanza con comparar por nombre.
-        let id: Option<i64> =
-            sqlx::query_scalar("SELECT id FROM category WHERE parent_id IS ?1 AND name = ?2")
-                .bind(parent_id)
-                .bind(name)
-                .fetch_optional(&mut **transaction)
-                .await?;
+        let id: Option<i64> = sqlx::query_scalar(
+            "SELECT id FROM category
+                 WHERE parent_id IS ?1 AND name = ?2 AND deleted_at IS NULL",
+        )
+        .bind(parent_id)
+        .bind(name)
+        .fetch_optional(&mut **transaction)
+        .await?;
         Ok(id)
     }
 
@@ -96,7 +99,7 @@ impl CategoryRepo for SqliteCategoryRepo {
             "SELECT id, uuid, sync_id, rev, name, slug, parent_id, path, sort_order,
                     created_at, updated_at
              FROM category
-             WHERE id = ?1",
+             WHERE id = ?1 AND deleted_at IS NULL",
         )
         .bind(id)
         .fetch_optional(&mut **transaction)

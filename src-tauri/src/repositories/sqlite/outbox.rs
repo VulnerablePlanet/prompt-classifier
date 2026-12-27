@@ -71,6 +71,34 @@ impl OutboxRepo for SqliteOutboxRepo {
         Ok(rows.iter().map(map_outbox).collect())
     }
 
+    async fn list_pushable(
+        &self,
+        pool: &SqlitePool,
+        limit: i64,
+    ) -> Result<Vec<OutboxOp>, StorageError> {
+        let sql = format!(
+            "SELECT {OUTBOX_COLS}
+             FROM outbox
+             WHERE state IN ('pending', 'failed')
+               AND NOT (state = 'failed' AND last_error LIKE 'conflict:%')
+             ORDER BY created_at ASC, op_id ASC
+             LIMIT ?1"
+        );
+        let rows = sqlx::query(&sql).bind(limit).fetch_all(pool).await?;
+        Ok(rows.iter().map(map_outbox).collect())
+    }
+
+    async fn list_conflicts(&self, pool: &SqlitePool) -> Result<Vec<OutboxOp>, StorageError> {
+        let sql = format!(
+            "SELECT {OUTBOX_COLS}
+             FROM outbox
+             WHERE state = 'failed' AND last_error LIKE 'conflict:%'
+             ORDER BY created_at ASC, op_id ASC"
+        );
+        let rows = sqlx::query(&sql).fetch_all(pool).await?;
+        Ok(rows.iter().map(map_outbox).collect())
+    }
+
     async fn mark_synced(
         &self,
         pool: &SqlitePool,
@@ -117,6 +145,17 @@ impl OutboxRepo for SqliteOutboxRepo {
         .execute(pool)
         .await?;
         Ok(outcome.rows_affected() > 0)
+    }
+
+    async fn list_conflict_sync_ids(&self, pool: &SqlitePool) -> Result<Vec<String>, StorageError> {
+        let rows: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT entity_sync_id
+             FROM outbox
+             WHERE state = 'failed' AND last_error LIKE 'conflict:%'",
+        )
+        .fetch_all(pool)
+        .await?;
+        Ok(rows)
     }
 
     async fn count_pending(&self, pool: &SqlitePool) -> Result<i64, StorageError> {

@@ -207,7 +207,7 @@ impl TagRepo for SqliteTagRepo {
         let rows = sqlx::query(
             "SELECT id, uuid, name, slug, color, usage_count, status
              FROM tag
-             WHERE status = 'active'
+             WHERE status = 'active' AND deleted_at IS NULL
              ORDER BY usage_count DESC, name ASC",
         )
         .fetch_all(pool)
@@ -253,7 +253,7 @@ async fn select_by_names(
     let sql = format!(
         "SELECT id, sync_id, rev, name, slug, created_at, updated_at
          FROM tag
-         WHERE status = 'active' AND name IN ({placeholders})"
+         WHERE status = 'active' AND deleted_at IS NULL AND name IN ({placeholders})"
     );
 
     let mut query = sqlx::query(&sql);
@@ -292,8 +292,10 @@ async fn reactivate_trashed(
         .collect::<Vec<_>>()
         .join(", ");
     let sql = format!(
-        "UPDATE tag SET status = 'active', rev = rev + 1, updated_at = ?
-         WHERE status = 'trashed' AND name IN ({placeholders})
+        "UPDATE tag
+         SET status = 'active', deleted_at = NULL, rev = rev + 1, updated_at = ?
+         WHERE (status = 'trashed' OR deleted_at IS NOT NULL)
+           AND name IN ({placeholders})
          RETURNING name"
     );
 

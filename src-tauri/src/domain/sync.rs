@@ -73,6 +73,13 @@ impl SyncEntityType {
         }
     }
 
+    /// `true` si el valor es un ULID canónico de 26 caracteres Crockford.
+    #[must_use]
+    pub fn is_valid_ulid(value: &str) -> bool {
+        const ULID_LEN: usize = 26;
+        value.len() == ULID_LEN && value.bytes().all(|byte| CROCKFORD.contains(&byte))
+    }
+
     /// Interpreta el valor persistido; `None` si no es una entidad conocida.
     #[must_use]
     pub fn from_db(value: &str) -> Option<Self> {

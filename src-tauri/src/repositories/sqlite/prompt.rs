@@ -285,6 +285,7 @@ impl PromptReaderRepo for SqlitePromptReaderRepo {
         }
         qb.push("WHERE p.status = ");
         qb.push_bind(status);
+        qb.push(" AND p.deleted_at IS NULL");
 
         if filter.favorites_only {
             qb.push(" AND p.is_favorite = 1");
@@ -325,7 +326,9 @@ impl PromptReaderRepo for SqlitePromptReaderRepo {
              FROM prompt p
              JOIN prompt_version v
                ON v.prompt_id = p.id AND v.version_number = p.current_version_number
-             WHERE p.id = ?1",
+             WHERE p.id = ?1
+               AND p.deleted_at IS NULL
+               AND v.deleted_at IS NULL",
         )
         .bind(prompt_id)
         .fetch_optional(pool)
@@ -339,6 +342,8 @@ impl PromptReaderRepo for SqlitePromptReaderRepo {
              FROM tag t
              JOIN prompt_tag pt ON pt.tag_id = t.id
              WHERE pt.prompt_id = ?1
+               AND pt.deleted_at IS NULL
+               AND t.deleted_at IS NULL
              ORDER BY t.name COLLATE NOCASE ASC",
         )
         .bind(prompt_id)
@@ -348,7 +353,7 @@ impl PromptReaderRepo for SqlitePromptReaderRepo {
         let version_rows = sqlx::query(
             "SELECT version_number, title, body, body_size, token_estimate, change_kind, editor_note, created_at
              FROM prompt_version
-             WHERE prompt_id = ?1
+             WHERE prompt_id = ?1 AND deleted_at IS NULL
              ORDER BY version_number DESC",
         )
         .bind(prompt_id)

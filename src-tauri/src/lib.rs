@@ -29,6 +29,8 @@
 #![warn(clippy::missing_errors_doc, clippy::doc_markdown)]
 
 pub mod commands;
+#[cfg(feature = "community")]
+pub mod community;
 pub mod domain;
 pub mod dto;
 pub mod errors;
@@ -43,6 +45,7 @@ pub use state::{AppBootstrap, AppState};
 
 /// Construye el contrato IPC tipado (D-18).
 /// Único lugar del código que enumera los comandos expuestos al frontend.
+#[cfg(not(feature = "community"))]
 #[must_use]
 pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
@@ -67,6 +70,56 @@ pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
     ])
 }
 
+/// Construye el contrato IPC tipado (D-18), sumando los comandos del modo
+/// Comunidad solo cuando la feature `community` está activa. Los bindings por
+/// defecto (sin feature) no cambian (D-39).
+#[cfg(feature = "community")]
+#[must_use]
+pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        commands::app::app_status,
+        commands::app::app_restore_backup,
+        commands::app::vault_export,
+        commands::app::vault_import,
+        commands::prompt::prompt_create,
+        commands::prompt::prompt_search,
+        commands::prompt::prompt_list,
+        commands::prompt::prompt_get,
+        commands::prompt::prompt_update,
+        commands::prompt::prompt_restore_version,
+        commands::prompt::prompt_toggle_favorite,
+        commands::prompt::prompt_trash,
+        commands::prompt::prompt_restore,
+        commands::prompt::prompt_delete_permanently,
+        commands::prompt::prompt_record_usage,
+        commands::taxonomy::category_create,
+        commands::taxonomy::category_list,
+        commands::taxonomy::tag_list,
+        commands::community::community_session_status,
+        commands::community::community_register,
+        commands::community::community_login,
+        commands::community::community_refresh_session,
+        commands::community::community_logout,
+        commands::community::community_verify_email,
+        commands::community::community_forgot_password,
+        commands::community::community_reset_password,
+        commands::community::community_me,
+        commands::community::community_sessions,
+        commands::community::community_export_account,
+        commands::community::community_revoke_all_sessions,
+        commands::community::community_delete_account,
+        commands::community::community_list_prompts,
+        commands::community::community_get_prompt,
+        commands::community::community_publish_prompt,
+        commands::community::community_update_prompt,
+        commands::community::community_delete_prompt,
+        commands::community::community_copy_prompt,
+        commands::community::community_report_prompt,
+        commands::community::community_sync_status,
+        commands::community::community_sync_now,
+    ])
+}
+
 /// Punto de entrada de escritorio y móvil.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -80,10 +133,12 @@ pub fn run() {
     // para que el frontend no desincronice (D-18).
     // Se ejecuta antes de levantar la ventana y es seguro aunque la UI no abra.
     if cfg!(debug_assertions) || std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
-        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api/bindings.ts");
-        match specta_builder.export(specta_typescript::Typescript::default(), path) {
+        let path = std::env::var("PROMPTVAULT_BINDINGS_PATH").unwrap_or_else(|_| {
+            concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api/bindings.ts").to_string()
+        });
+        match specta_builder.export(specta_typescript::Typescript::default(), &path) {
             Ok(()) => {
-                tracing::info!(path, "bindings TypeScript exportados");
+                tracing::info!(%path, "bindings TypeScript exportados");
                 // Con la var de entorno explícita el único objetivo es
                 // regenerar bindings: salir acá evita levantar la GUI en CI
                 // (D-36). En desarrollo (`debug_assertions`) sí se sigue.

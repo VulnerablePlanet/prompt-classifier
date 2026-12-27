@@ -9,6 +9,14 @@ use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 use tokio::sync::{Mutex, RwLock};
 
+#[cfg(feature = "community")]
+use crate::community::http::api_base_url_from_env;
+#[cfg(feature = "community")]
+use crate::community::service::CommunityService;
+#[cfg(feature = "community")]
+use crate::community::sync::CommunitySync;
+#[cfg(feature = "community")]
+use crate::community::tokens::{KeyringTokenStore, TokenStore};
 use crate::dto::AppStatusDto;
 use crate::errors::AppError;
 use crate::infrastructure::{clock::SystemClock, db::Database, migrator};
@@ -27,6 +35,12 @@ pub struct AppState {
     pub tags: TagService,
     pub vault_io: VaultIoService,
     pub sync: SyncService,
+    /// Servicio de cuenta y catálogo comunitario (feature `community`).
+    #[cfg(feature = "community")]
+    pub community: CommunityService,
+    /// Motor de push/pull del modo Comunidad (feature `community`).
+    #[cfg(feature = "community")]
+    pub community_sync: CommunitySync,
 }
 
 impl AppState {
@@ -62,6 +76,16 @@ impl AppState {
         tracing::info!(?outcome, "esquema verificado");
 
         let clock = Arc::new(SystemClock);
+        #[cfg(feature = "community")]
+        let (community, community_sync) = {
+            let tokens: Arc<dyn TokenStore> = Arc::new(KeyringTokenStore::new(
+                KeyringTokenStore::DEFAULT_SERVICE,
+                KeyringTokenStore::DEFAULT_ACCOUNT,
+            ));
+            let community = CommunityService::production(api_base_url_from_env(), tokens)?;
+            let community_sync = CommunitySync::new(db.clone(), community.client());
+            (community, community_sync)
+        };
         Ok(Self {
             prompt_writer: PromptWriter::new(db.clone(), clock.clone()),
             prompt_reader: PromptReader::new(db.clone()),
@@ -70,6 +94,10 @@ impl AppState {
             tags: TagService::new(db.clone()),
             vault_io: VaultIoService::new(db.clone(), clock),
             sync: SyncService::new(db.clone()),
+            #[cfg(feature = "community")]
+            community,
+            #[cfg(feature = "community")]
+            community_sync,
             db,
         })
     }

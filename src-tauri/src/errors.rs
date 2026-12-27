@@ -17,9 +17,12 @@ pub enum ErrorKind {
     Conflict,
     Storage,
     Fatal,
+    Network,
+    Unauthorized,
+    RateLimited,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AppError {
     pub kind: ErrorKind,
@@ -85,6 +88,39 @@ impl AppError {
             field: None,
         }
     }
+
+    /// Error de transporte o de conectividad con la API (D-39).
+    #[must_use]
+    pub fn network(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Network,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+
+    /// Sesión ausente, expirada o sin permisos.
+    #[must_use]
+    pub fn unauthorized(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::Unauthorized,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
+
+    /// Límite de tasa o cuota alcanzado.
+    #[must_use]
+    pub fn rate_limited(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            kind: ErrorKind::RateLimited,
+            code: code.to_string(),
+            message: message.into(),
+            field: None,
+        }
+    }
 }
 
 impl std::error::Error for AppError {}
@@ -109,6 +145,9 @@ impl ErrorKind {
             Self::Conflict => "conflict",
             Self::Storage => "storage",
             Self::Fatal => "fatal",
+            Self::Network => "network",
+            Self::Unauthorized => "unauthorized",
+            Self::RateLimited => "rate_limited",
         }
     }
 }
