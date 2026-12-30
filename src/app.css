@@ -122,47 +122,55 @@
   }
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: oklch(16.5% 0.012 260);
-    --color-bg-subtle: oklch(19.5% 0.014 260);
-    --color-surface: oklch(21.5% 0.015 260);
-    --color-surface-raised: oklch(24.5% 0.017 260);
-    --color-surface-muted: oklch(26% 0.018 260);
-    --color-text: oklch(96% 0.005 250);
-    --color-text-muted: oklch(74% 0.015 255);
-    --color-text-subtle: oklch(66% 0.015 255);
-    --color-border: oklch(34% 0.02 260);
-    --color-border-strong: oklch(56% 0.02 260);
-    --color-overlay: rgb(2 6 23 / 72%);
+/*
+ * Tema. `stores/theme.svelte.ts` resuelve la preferencia (Sistema, Claro u
+ * Oscuro) y publica el resultado en `data-theme`: hay un solo bloque de colores.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
 
-    --color-accent: oklch(74% 0.13 265);
-    --color-accent-hover: oklch(80% 0.12 265);
-    --color-on-accent: oklch(17% 0.03 265);
-    --color-accent-soft: oklch(29% 0.06 265);
-    --color-on-accent-soft: oklch(91% 0.04 265);
-    --color-focus: oklch(80% 0.12 265);
+:root[data-theme='dark'] {
+  color-scheme: dark;
 
-    --color-danger: oklch(66% 0.19 25);
-    --color-danger-hover: oklch(72% 0.18 25);
-    --color-on-danger: oklch(17% 0.03 25);
-    --color-danger-text: oklch(79% 0.13 25);
-    --color-danger-soft: oklch(27% 0.05 25);
-    --color-success: oklch(72% 0.12 155);
-    --color-success-soft: oklch(26% 0.04 155);
-    --color-on-success-soft: oklch(88% 0.05 155);
-    --color-mark-bg: oklch(80% 0.14 95);
-    --color-favorite: oklch(82% 0.15 85);
-    --color-added: oklch(78% 0.12 155);
-    --color-added-soft: oklch(25% 0.045 155);
-    --color-removed: oklch(78% 0.14 25);
-    --color-removed-soft: oklch(27% 0.05 25);
+  --color-bg: oklch(16.5% 0.012 260);
+  --color-bg-subtle: oklch(19.5% 0.014 260);
+  --color-surface: oklch(21.5% 0.015 260);
+  --color-surface-raised: oklch(24.5% 0.017 260);
+  --color-surface-muted: oklch(26% 0.018 260);
+  --color-text: oklch(96% 0.005 250);
+  --color-text-muted: oklch(74% 0.015 255);
+  --color-text-subtle: oklch(66% 0.015 255);
+  --color-border: oklch(34% 0.02 260);
+  --color-border-strong: oklch(56% 0.02 260);
+  --color-overlay: rgb(2 6 23 / 72%);
 
-    --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 45%);
-    --shadow-md: 0 4px 12px rgb(0 0 0 / 45%);
-    --shadow-overlay: 0 12px 32px rgb(0 0 0 / 65%);
-  }
+  --color-accent: oklch(74% 0.13 265);
+  --color-accent-hover: oklch(80% 0.12 265);
+  --color-on-accent: oklch(17% 0.03 265);
+  --color-accent-soft: oklch(29% 0.06 265);
+  --color-on-accent-soft: oklch(91% 0.04 265);
+  --color-focus: oklch(80% 0.12 265);
+
+  --color-danger: oklch(66% 0.19 25);
+  --color-danger-hover: oklch(72% 0.18 25);
+  --color-on-danger: oklch(17% 0.03 25);
+  --color-danger-text: oklch(79% 0.13 25);
+  --color-danger-soft: oklch(27% 0.05 25);
+  --color-success: oklch(72% 0.12 155);
+  --color-success-soft: oklch(26% 0.04 155);
+  --color-on-success-soft: oklch(88% 0.05 155);
+  --color-mark-bg: oklch(80% 0.14 95);
+  --color-favorite: oklch(82% 0.15 85);
+  --color-added: oklch(78% 0.12 155);
+  --color-added-soft: oklch(25% 0.045 155);
+  --color-removed: oklch(78% 0.14 25);
+  --color-removed-soft: oklch(27% 0.05 25);
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 45%);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 65%);
 }
 
 *,
@@ -193,6 +201,11 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Antes de que cargue el script, el fondo del sistema evita un destello blanco. */
+:root:not([data-theme]) body {
+  background: Canvas;
 }
 
 h1,

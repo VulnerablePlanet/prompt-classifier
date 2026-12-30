@@ -339,6 +339,17 @@ describe('App — biblioteca de Fase 1', () => {
     });
   });
 
+  it('el selector de tema arranca en "Sistema" y aplica la elección', async () => {
+    render(App);
+    const select = await screen.findByLabelText<HTMLSelectElement>('Tema');
+    expect(select.selectedOptions[0]?.textContent).toBe('Sistema');
+
+    await fireEvent.change(select, { target: { value: 'dark' } });
+
+    expect(document.documentElement.dataset.theme).toBe('dark');
+    expect(localStorage.getItem('promptvault.theme')).toBe('dark');
+  });
+
   describe('estados de la biblioteca', () => {
     it('un fallo de lectura se puede reintentar', async () => {
       api.list.mockImplementationOnce(() =>

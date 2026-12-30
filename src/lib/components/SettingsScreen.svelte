@@ -4,6 +4,12 @@
   import type { createUpdateStore } from '$lib/stores/update.svelte';
   import { formatDate, t } from '$lib/i18n';
   import { FEATURE_FLAGS } from '$lib/config/features';
+  import {
+    getThemePreference,
+    setThemePreference,
+    THEME_PREFERENCES,
+    type ThemePreference,
+  } from '$lib/stores/theme.svelte';
   import Icon from './Icon.svelte';
 
   let {
@@ -125,6 +131,27 @@
       <h2 id="settings-heading" tabindex="-1">{t('ui.settings_heading')}</h2>
     </div>
   </header>
+
+  <section class="panel appearance-panel" aria-labelledby="appearance-heading">
+    <header class="panel-head">
+      <h3 id="appearance-heading">{t('ui.appearance_heading')}</h3>
+    </header>
+    <div class="field theme-field">
+      <label class="field-label" for="app-theme">{t('ui.theme_label')}</label>
+      <select
+        id="app-theme"
+        class="control"
+        aria-describedby="app-theme-hint"
+        value={getThemePreference()}
+        onchange={(event) => setThemePreference(event.currentTarget.value as ThemePreference)}
+      >
+        {#each THEME_PREFERENCES as option (option)}
+          <option value={option}>{t(`ui.theme_${option}`)}</option>
+        {/each}
+      </select>
+      <p id="app-theme-hint" class="field-hint">{t('ui.theme_hint')}</p>
+    </div>
+  </section>
 
   <section class="panel vault-panel" aria-labelledby="vault-heading">
     <header class="panel-head">
@@ -327,6 +354,7 @@
     gap: var(--space-5);
   }
 
+  .appearance-panel,
   .vault-panel,
   .updates-panel,
   .community-panel {
@@ -342,9 +370,19 @@
     gap: var(--space-2);
   }
 
+  /* Una insignia larga se parte en vez de salirse del panel a 320 px. */
+  .panel-head .badge {
+    border-radius: var(--radius-lg);
+    white-space: normal;
+  }
+
   .panel-head h3 {
     margin: 0;
     font-size: var(--text-lg);
+  }
+
+  .theme-field .control {
+    max-width: 20rem;
   }
 
   .paste-row {

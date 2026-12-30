@@ -14,6 +14,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Guardado de borradores: aviso de cambios sin guardar al abrir otro prompt, con opción de seguir editando o descartar y abrir; `Ctrl+Enter` sigue guardando y `beforeunload` protege la salida.
 - Navegación del detalle integrada en el historial del navegador: se cierra con su botón, `Escape` o el gesto/atrás del sistema.
 - Base de documentación para el Modo Comunidad opt-in (no activo en esta versión): ADR-038…ADR-044, modelo de amenazas T-01…T-20, esqueleto OpenAPI `/v1` y borrador de privacidad v2 que mantiene intactas las garantías del modo local.
+- Selector de tema en Ajustes: Sistema (por defecto), Claro u Oscuro. La elección se guarda solo en el dispositivo.
 - Confirmación antes de eliminar un prompt definitivamente y antes de cerrar un detalle con una edición sin guardar (botón, `Escape` o «atrás» del sistema).
 - Biblioteca: «Limpiar filtros», «Reintentar» si falla la lectura, acceso directo para crear el primer prompt y aviso de que la búsqueda por texto no aplica los filtros.
 - `Ctrl+Enter` también guarda al editar desde el detalle, y enlace «Saltar al contenido» para navegación por teclado.
