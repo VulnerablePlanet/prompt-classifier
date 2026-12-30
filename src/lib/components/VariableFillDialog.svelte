@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { modal } from '$lib/dom/modal';
   import { compilePrompt } from '$lib/domain/variables';
   import { t } from '$lib/i18n';
   import Icon from './Icon.svelte';
@@ -20,11 +20,6 @@
 
   let values = $state<Record<string, string>>({});
   let preview = $derived(compiled());
-  let dialog = $state<HTMLDivElement>();
-
-  onMount(() => {
-    dialog?.focus();
-  });
 
   function compiled(): string {
     // Un campo vacío conserva su marcador: solo se sustituye lo que el usuario
@@ -41,15 +36,17 @@
   }
 </script>
 
-<div class="fill-backdrop" role="presentation">
+<div
+  class="modal-backdrop fill-backdrop"
+  role="presentation"
+  use:modal={{ onEscape: onCancel, initialFocus: 'input' }}
+>
   <div
-    class="fill-dialog"
+    class="modal-dialog fill-dialog"
     role="dialog"
     aria-modal="true"
     aria-labelledby="fill-title"
     aria-describedby="fill-description"
-    tabindex="-1"
-    bind:this={dialog}
   >
     <header class="fill-head">
       <div>
@@ -100,29 +97,6 @@
 </div>
 
 <style>
-  .fill-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-overlay) + 1);
-    display: grid;
-    place-items: center;
-    padding: var(--space-4);
-    background: var(--color-overlay);
-  }
-
-  .fill-dialog {
-    display: grid;
-    gap: var(--space-3);
-    width: min(100%, 34rem);
-    max-height: 90dvh;
-    overflow-y: auto;
-    padding: var(--space-5);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-lg);
-    background: var(--color-surface);
-    box-shadow: var(--shadow-overlay);
-  }
-
   .fill-head {
     display: flex;
     align-items: flex-start;

@@ -14,17 +14,16 @@
     onCopy?: (id: string) => void;
     onToggleFavorite?: (id: string) => void;
   } = $props();
+
+  // Los botones se repiten en cada tarjeta: la descripción dice sobre qué actúan.
+  let titleId = $derived(`prompt-title-${hit.id}`);
 </script>
 
 <article class="card">
   <div class="card-head">
-    <h3>
-      {#if hit.isFavorite}
-        <!-- La estrella es decorativa; el estado se anuncia con texto. -->
-        <span class="favorite" aria-hidden="true">★</span><span class="visually-hidden"
-          >{t('ui.favorite')}:
-        </span>
-      {/if}{hit.title}
+    <!-- El estado visible lo da el botón de estrella; aquí se anuncia con texto. -->
+    <h3 id={titleId}>
+      {#if hit.isFavorite}<span class="visually-hidden">{t('ui.favorite')}: </span>{/if}{hit.title}
     </h3>
     {#if onOpen ?? onCopy ?? onToggleFavorite}
       <div class="card-actions">
@@ -33,7 +32,7 @@
             type="button"
             class="icon-btn icon-btn-sm favorite-btn"
             class:is-favorite={hit.isFavorite}
-            aria-pressed={hit.isFavorite}
+            aria-describedby={titleId}
             aria-label={hit.isFavorite ? t('ui.favorite_remove') : t('ui.favorite_add')}
             onclick={() => onToggleFavorite(hit.id)}
           >
@@ -43,7 +42,8 @@
         {#if onCopy}
           <button
             type="button"
-            class="btn btn-primary btn-sm card-btn"
+            class="btn btn-primary btn-sm"
+            aria-describedby={titleId}
             onclick={() => onCopy(hit.id)}
           >
             <Icon name="copy" size={15} />
@@ -53,7 +53,8 @@
         {#if onOpen}
           <button
             type="button"
-            class="btn btn-secondary btn-sm card-btn"
+            class="btn btn-secondary btn-sm"
+            aria-describedby={titleId}
             onclick={() => onOpen(hit.id)}
           >
             <span>{t('ui.open_detail')}</span>
@@ -71,7 +72,7 @@
     {#each hit.excerpt as segment, index (index)}{#if segment.matched}<mark>{segment.text}</mark
         >{:else}{segment.text}{/if}{/each}
   </p>
-  <footer>
+  <footer class="meta-list">
     <span class="meta-uses">{tc('ui.uses', hit.useCount)}</span>
     <time datetime={hit.updatedAt}>{t('ui.updated_at', { date: formatDate(hit.updatedAt) })}</time>
   </footer>
@@ -98,7 +99,7 @@
   .card-head {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
   }
@@ -115,12 +116,8 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: var(--space-1);
+    gap: var(--space-2);
     margin-left: auto;
-  }
-
-  .card-btn {
-    min-height: 2.5rem;
   }
 
   .favorite-btn {
@@ -129,11 +126,6 @@
 
   .favorite-btn.is-favorite {
     color: var(--color-favorite);
-  }
-
-  .favorite {
-    color: var(--color-favorite);
-    margin-inline-end: var(--space-1);
   }
 
   .excerpt {
@@ -145,19 +137,7 @@
   }
 
   footer {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    margin-top: var(--space-1);
-    font-size: var(--text-xs);
     color: var(--color-text-subtle);
-  }
-
-  /* Separador visual entre metadatos, sin texto extra para lectores. */
-  footer > * + *::before {
-    content: '·';
-    content: '·' / '';
-    margin-inline-end: var(--space-3);
   }
 
   @media (max-width: 40rem) {

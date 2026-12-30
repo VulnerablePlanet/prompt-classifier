@@ -237,4 +237,154 @@ describe('App — biblioteca de Fase 1', () => {
     await screen.findByRole('dialog', { name: 'Prompt 1' });
     await waitFor(() => expect(body.value).toBe(''));
   });
+
+  describe('protección del trabajo y diálogos', () => {
+    async function openFirst(): Promise<{ opener: HTMLElement; dialog: HTMLElement }> {
+      api.list.mockImplementation(() => ok({ items: [hit('1')], hasMore: false }));
+      render(App);
+      const opener = await screen.findByRole('button', { name: 'Abrir' });
+      opener.focus();
+      await fireEvent.click(opener);
+      return { opener, dialog: await screen.findByRole('dialog', { name: 'Prompt 1' }) };
+    }
+
+    it('aísla el fondo mientras hay un modal y devuelve el foco al cerrarlo', async () => {
+      const { opener } = await openFirst();
+      const shell = document.querySelector<HTMLElement>('.shell');
+      expect(shell?.inert).toBe(true);
+      expect(document.documentElement.style.overflow).toBe('hidden');
+
+      await fireEvent.keyDown(window, { key: 'Escape' });
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(shell?.inert).toBe(false);
+      expect(document.documentElement.style.overflow).toBe('');
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+    });
+
+    it('Escape no descarta una edición sin preguntar', async () => {
+      const { dialog } = await openFirst();
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Editar' }));
+      const editor = within(dialog).getByLabelText<HTMLTextAreaElement>('Prompt');
+      await fireEvent.input(editor, { target: { value: 'edición larga' } });
+
+      await fireEvent.keyDown(window, { key: 'Escape' });
+      await screen.findByRole('alertdialog', { name: 'Tienes cambios sin guardar' });
+
+      // El segundo Escape cierra solo la confirmación, que equivale a seguir editando.
+      await fireEvent.keyDown(window, { key: 'Escape' });
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+      expect(editor.value).toBe('edición larga');
+
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Cerrar detalle' }));
+      await fireEvent.click(await screen.findByRole('button', { name: 'Descartar cambios' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    });
+
+    it('el gesto "atrás" tampoco pierde una edición', async () => {
+      const { dialog } = await openFirst();
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Editar' }));
+      await fireEvent.input(within(dialog).getByLabelText('Prompt'), { target: { value: 'x' } });
+
+      window.dispatchEvent(new PopStateEvent('popstate'));
+
+      expect(await screen.findByRole('alertdialog')).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: 'Prompt 1' })).toBeTruthy();
+    });
+
+    it('cierra sin preguntar si la edición no cambió nada', async () => {
+      const { dialog } = await openFirst();
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Editar' }));
+
+      await fireEvent.keyDown(window, { key: 'Escape' });
+
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+    });
+
+    it('eliminar definitivamente exige confirmación y limpia los recientes', async () => {
+      api.get.mockImplementation((id) => ok({ ...detail(id), status: 'trashed' }));
+      const { dialog } = await openFirst();
+      const remove = within(dialog).getByRole('button', { name: 'Eliminar definitivamente' });
+
+      await fireEvent.click(remove);
+      const confirm = await screen.findByRole('alertdialog', { name: '¿Eliminar este prompt?' });
+      expect(document.activeElement).toBe(
+        within(confirm).getByRole('button', { name: 'Cancelar' }),
+      );
+      await fireEvent.click(within(confirm).getByRole('button', { name: 'Cancelar' }));
+      expect(api.deletePermanently).not.toHaveBeenCalled();
+
+      await fireEvent.click(remove);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Sí, eliminar' }));
+      await waitFor(() => expect(api.deletePermanently).toHaveBeenCalledWith('1'));
+      await waitFor(() => expect(localStorage.getItem(RECENT_KEY)).toBe('[]'));
+    });
+
+    it('muestra en su campo un error de nombre de etiqueta al editar', async () => {
+      api.update.mockImplementation(() =>
+        Promise.resolve({
+          ok: false,
+          error: { kind: 'validation', code: 'tag.name.too_long', message: '', field: 'name' },
+        }),
+      );
+      const { dialog } = await openFirst();
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Editar' }));
+      await fireEvent.click(within(dialog).getByRole('button', { name: 'Guardar nueva versión' }));
+
+      await within(dialog).findByText('El nombre de la etiqueta supera el límite.');
+      const tags = within(dialog).getByLabelText('Etiquetas');
+      expect(tags.getAttribute('aria-invalid')).toBe('true');
+      expect(document.activeElement).toBe(tags);
+    });
+  });
+
+  describe('estados de la biblioteca', () => {
+    it('un fallo de lectura se puede reintentar', async () => {
+      api.list.mockImplementationOnce(() =>
+        Promise.resolve({
+          ok: false,
+          error: { kind: 'storage', code: 'storage.error', message: '', field: null },
+        }),
+      );
+      render(App);
+
+      await fireEvent.click(await screen.findByRole('button', { name: 'Reintentar' }));
+
+      await waitFor(() =>
+        expect(screen.getByRole('status').textContent.trim()).toBe('Aún no hay prompts guardados.'),
+      );
+      expect(screen.queryByRole('button', { name: 'Reintentar' })).toBeNull();
+    });
+
+    it('avisa de que la búsqueda por texto no aplica los filtros, y permite limpiarlos', async () => {
+      render(App);
+      await fireEvent.click(await screen.findByRole('button', { name: 'Solo favoritos' }));
+      const searchbox = screen.getByRole<HTMLInputElement>('searchbox');
+      expect(screen.queryByText(/recorre toda la biblioteca/)).toBeNull();
+
+      await fireEvent.input(searchbox, { target: { value: 'rust' } });
+      expect(screen.getByText(/recorre toda la biblioteca/)).toBeTruthy();
+
+      await fireEvent.click(screen.getByRole('button', { name: 'Limpiar filtros' }));
+      expect(searchbox.value).toBe('');
+      expect(document.activeElement).toBe(searchbox);
+      expect(screen.queryByText(/recorre toda la biblioteca/)).toBeNull();
+    });
+
+    it('olvida un reciente que ya no existe', async () => {
+      localStorage.setItem(RECENT_KEY, JSON.stringify([{ id: '77', title: 'Fantasma' }]));
+      api.get.mockImplementation(() =>
+        Promise.resolve({
+          ok: false,
+          error: { kind: 'notfound', code: 'prompt.not_found', message: '', field: null },
+        }),
+      );
+      render(App);
+
+      await fireEvent.click(await screen.findByRole('button', { name: 'Fantasma' }));
+
+      await waitFor(() => expect(screen.queryByRole('button', { name: 'Fantasma' })).toBeNull());
+    });
+  });
 });

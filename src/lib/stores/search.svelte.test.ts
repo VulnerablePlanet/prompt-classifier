@@ -282,4 +282,90 @@ describe('store de búsqueda', () => {
       store.dispose();
     });
   });
+
+  describe('refresco tras una acción', () => {
+    const pagina = (desde: number, cuantos: number, hasMore: boolean) =>
+      exito(
+        Array.from({ length: cuantos }, (_, i) => `p${desde + i}`),
+        hasMore,
+      );
+
+    it('conserva las páginas cargadas sin pasar por "loading"', async () => {
+      const store = createSearchStore();
+      listApi
+        .mockResolvedValueOnce(pagina(0, 50, true))
+        .mockResolvedValueOnce(pagina(50, 50, true))
+        .mockResolvedValueOnce(pagina(0, 100, true));
+      await store.run();
+      await store.loadMore();
+
+      const enVuelo = store.refresh();
+      expect(store.status).toBe('idle');
+      expect(store.items).toHaveLength(100);
+      await enVuelo;
+
+      expect(store.items).toHaveLength(100);
+      expect(store.hasMore).toBe(true);
+      expect(listApi).toHaveBeenLastCalledWith(
+        expect.objectContaining({ limit: '100', offset: '0' }),
+      );
+      store.dispose();
+    });
+
+    it('trocea por encima del máximo del núcleo (200)', async () => {
+      const store = createSearchStore();
+      listApi.mockResolvedValueOnce(pagina(0, 50, true));
+      await store.run();
+      for (let desde = 50; desde < 250; desde += 50) {
+        listApi.mockResolvedValueOnce(pagina(desde, 50, true));
+        await store.loadMore();
+      }
+      listApi
+        .mockResolvedValueOnce(pagina(0, 200, true))
+        .mockResolvedValueOnce(pagina(200, 49, false));
+
+      await store.refresh();
+
+      expect(listApi).toHaveBeenNthCalledWith(
+        6,
+        expect.objectContaining({ limit: '200', offset: '0' }),
+      );
+      expect(listApi).toHaveBeenNthCalledWith(
+        7,
+        expect.objectContaining({ limit: '50', offset: '200' }),
+      );
+      expect(store.items).toHaveLength(249);
+      expect(store.hasMore).toBe(false);
+      store.dispose();
+    });
+
+    it('una búsqueda nueva descarta el refresco en vuelo', async () => {
+      const store = createSearchStore();
+      const lento = diferido();
+      listApi.mockResolvedValueOnce(exito(['a'])).mockReturnValueOnce(lento.promesa);
+      await store.run();
+      const enVuelo = store.refresh();
+      searchApi.mockResolvedValueOnce(exito(['nuevo']));
+      store.text = 'rust';
+      await store.run();
+
+      lento.resolver(exito(['viejo']));
+      await enVuelo;
+
+      expect(store.items.map((h) => h.title)).toEqual(['nuevo']);
+      store.dispose();
+    });
+
+    it('si falla, expone el código de error', async () => {
+      const store = createSearchStore();
+      listApi.mockResolvedValueOnce(exito(['a'])).mockResolvedValueOnce(errorStorage());
+      await store.run();
+
+      await store.refresh();
+
+      expect(store.status).toBe('error');
+      expect(store.errorCode).toBe('storage.error');
+      store.dispose();
+    });
+  });
 });

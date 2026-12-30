@@ -1,9 +1,16 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
   import type { AppError, CategoryDto, PromptDetailDto, PromptVersionDto } from '$lib/api/bindings';
+  import { modal } from '$lib/dom/modal';
+  import {
+    MAX_TAGS_PER_PROMPT,
+    parseTags,
+    promptFieldForError,
+    type PromptField,
+  } from '$lib/domain/prompt-form';
   import { extractVariables } from '$lib/domain/variables';
-  import { diffLines, diffStats, versionKindKey, type DiffLine } from '$lib/domain/version-diff';
+  import { diffLines, diffStats, versionKindKey } from '$lib/domain/version-diff';
   import { formatDate, t, tc } from '$lib/i18n';
+  import ConfirmDialog from './ConfirmDialog.svelte';
   import Icon from './Icon.svelte';
   import VariableFillDialog from './VariableFillDialog.svelte';
 
@@ -13,6 +20,7 @@
     categoryLabels,
     busy = false,
     onClose,
+    onDirtyChange,
     onCopy,
     onToggleFavorite,
     onSaveEdit,
@@ -26,6 +34,7 @@
     categoryLabels: Readonly<Record<string, string>>;
     busy?: boolean;
     onClose: () => void;
+    onDirtyChange?: (dirty: boolean) => void;
     onCopy: (detail: PromptDetailDto, body: string) => Promise<void>;
     onToggleFavorite: (id: string) => Promise<void>;
     onSaveEdit: (payload: {
@@ -50,15 +59,26 @@
   let editCategoryId = $state<string | null>(null);
   let editTags = $state('');
   let editNote = $state('');
-  let editBodyError = $state<string | null>(null);
-  let editTitleError = $state<string | null>(null);
-  let editTagsError = $state<string | null>(null);
+  let editErrors = $state<Partial<Record<PromptField, string>>>({});
+  let editForm = $state<HTMLFormElement>();
 
   let fillOpen = $state(false);
+  let confirmingDelete = $state(false);
   let openDiff = $state<Record<string, boolean>>({});
-  let dialog = $state<HTMLDivElement>();
 
   let variables = $derived(extractVariables(detail.body));
+  let isDirty = $derived(
+    editing &&
+      (editTitle !== detail.title ||
+        editBody !== detail.body ||
+        editCategoryId !== detail.categoryId ||
+        editTags !== detail.tags.join(', ') ||
+        editNote.trim().length > 0),
+  );
+
+  $effect(() => {
+    onDirtyChange?.(isDirty);
+  });
 
   function placeholder(name: string): string {
     return `{{${name}}}`;
@@ -70,30 +90,34 @@
     editCategoryId = detail.categoryId;
     editTags = detail.tags.join(', ');
     editNote = '';
-    editBodyError = null;
-    editTitleError = null;
-    editTagsError = null;
+    editErrors = {};
     editing = true;
+  }
+
+  function showEditError(field: PromptField, code: string): void {
+    editErrors = { [field]: code };
+    editForm?.querySelector<HTMLElement>(`#edit-${field}`)?.focus();
+  }
+
+  function onEditBodyKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !busy) {
+      event.preventDefault();
+      editForm?.requestSubmit();
+    }
   }
 
   async function submitEdit(event: SubmitEvent): Promise<void> {
     event.preventDefault();
-    editBodyError = null;
-    editTitleError = null;
-    editTagsError = null;
+    editErrors = {};
 
     if (!editBody.trim()) {
-      editBodyError = 'prompt.body.empty';
+      showEditError('body', 'prompt.body.empty');
       return;
     }
 
-    const tags = editTags
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter((tag) => tag.length > 0);
-
-    if (tags.length > 32) {
-      editTagsError = 'tag.too_many';
+    const tags = parseTags(editTags);
+    if (tags.length > MAX_TAGS_PER_PROMPT) {
+      showEditError('tags', 'tag.too_many');
       return;
     }
 
@@ -111,13 +135,9 @@
       return;
     }
 
-    if (error.field === 'body') {
-      editBodyError = error.code;
-    } else if (error.field === 'title') {
-      editTitleError = error.code;
-    } else if (error.field === 'tags') {
-      editTagsError = error.code;
-    }
+    // Los errores que no son de un campo ya los anuncia `App` en un aviso.
+    const field = promptFieldForError(error);
+    if (field) showEditError(field, error.code);
   }
 
   function copyNow(): void {
@@ -136,57 +156,43 @@
     );
   }
 
-  function diffFor(version: PromptVersionDto): {
-    previous: PromptVersionDto;
-    lines: DiffLine[];
-    stats: { added: number; removed: number };
-  } | null {
-    const previous = previousVersion(version);
-    if (!previous) return null;
+  /** Costoso (LCS): se llama solo al desplegar una versión, nunca por adelantado. */
+  function compareVersions(previous: PromptVersionDto, version: PromptVersionDto) {
     const lines = diffLines(previous.body, version.body);
-    return { previous, lines, stats: diffStats(lines) };
+    return { lines, stats: diffStats(lines) };
   }
 
   function toggleDiff(versionNumber: string): void {
     openDiff = { ...openDiff, [versionNumber]: !openDiff[versionNumber] };
   }
-
-  function onWindowKeydown(event: KeyboardEvent): void {
-    if (event.key !== 'Escape') return;
-    if (fillOpen) {
-      fillOpen = false;
-      return;
-    }
-    onClose();
-  }
-
-  onMount(() => {
-    dialog?.focus();
-    window.addEventListener('keydown', onWindowKeydown);
-  });
-
-  onDestroy(() => {
-    window.removeEventListener('keydown', onWindowKeydown);
-  });
 </script>
 
-<div class="detail-backdrop" role="presentation">
+<div
+  class="modal-backdrop detail-backdrop"
+  role="presentation"
+  use:modal={{
+    onEscape: onClose,
+    initialFocus: '.detail-dialog',
+    fallbackFocus: '#library-heading',
+  }}
+>
   <div
-    class="detail-dialog"
+    class="modal-dialog detail-dialog"
     role="dialog"
     aria-modal="true"
     aria-labelledby="detail-title"
     tabindex="-1"
-    bind:this={dialog}
   >
     <header class="detail-header">
       <div class="detail-heading">
         <p class="eyebrow">{t('ui.detail_heading')}</p>
         <h2 id="detail-title">
-          {#if detail.isFavorite}<span class="favorite" aria-hidden="true">★ </span>{/if}
-          {detail.title}
+          {#if detail.isFavorite}<span class="visually-hidden">{t('ui.favorite')}: </span><span
+              class="favorite"
+              aria-hidden="true"><Icon name="star" size={20} filled /></span
+            >{/if}{detail.title}
         </h2>
-        <p class="detail-meta">
+        <p class="meta-list detail-meta">
           <span>{t('ui.version_badge', { version: detail.currentVersionNumber })}</span>
           <span>{tc('ui.uses', detail.useCount)}</span>
           <time datetime={detail.updatedAt}
@@ -211,18 +217,24 @@
     {/if}
 
     {#if editing}
-      <form class="editor" novalidate onsubmit={(event) => void submitEdit(event)}>
+      <form
+        class="editor"
+        novalidate
+        bind:this={editForm}
+        onsubmit={(event) => void submitEdit(event)}
+      >
         <div class="field">
           <label class="field-label" for="edit-title">{t('ui.title_label')}</label>
           <input
             id="edit-title"
             class="control"
             type="text"
-            aria-invalid={editTitleError !== null}
+            aria-invalid={editErrors.title !== undefined}
+            aria-describedby={editErrors.title ? 'edit-title-error' : undefined}
             bind:value={editTitle}
           />
-          {#if editTitleError}
-            <p class="field-error">{t(editTitleError)}</p>
+          {#if editErrors.title}
+            <p id="edit-title-error" class="field-error">{t(editErrors.title)}</p>
           {/if}
         </div>
 
@@ -233,23 +245,34 @@
             class="control edit-body"
             rows="8"
             aria-required="true"
-            aria-invalid={editBodyError !== null}
+            aria-invalid={editErrors.body !== undefined}
+            aria-describedby={editErrors.body ? 'edit-body-error' : undefined}
             bind:value={editBody}
+            onkeydown={onEditBodyKeydown}
           ></textarea>
-          {#if editBodyError}
-            <p class="field-error">{t(editBodyError)}</p>
+          {#if editErrors.body}
+            <p id="edit-body-error" class="field-error">{t(editErrors.body)}</p>
           {/if}
         </div>
 
         <div class="field-row">
           <div class="field">
             <label class="field-label" for="edit-category">{t('ui.category_label')}</label>
-            <select id="edit-category" class="control" bind:value={editCategoryId}>
+            <select
+              id="edit-category"
+              class="control"
+              aria-invalid={editErrors.category !== undefined}
+              aria-describedby={editErrors.category ? 'edit-category-error' : undefined}
+              bind:value={editCategoryId}
+            >
               <option value={null}>{t('ui.category_none')}</option>
               {#each categories as category (category.id)}
                 <option value={category.id}>{categoryLabels[category.id] ?? category.name}</option>
               {/each}
             </select>
+            {#if editErrors.category}
+              <p id="edit-category-error" class="field-error">{t(editErrors.category)}</p>
+            {/if}
           </div>
           <div class="field">
             <label class="field-label" for="edit-tags">{t('ui.tags_label')}</label>
@@ -257,12 +280,17 @@
               id="edit-tags"
               class="control"
               type="text"
-              aria-invalid={editTagsError !== null}
+              autocomplete="off"
+              aria-invalid={editErrors.tags !== undefined}
+              aria-describedby={editErrors.tags
+                ? 'edit-tags-error edit-tags-hint'
+                : 'edit-tags-hint'}
               bind:value={editTags}
             />
-            {#if editTagsError}
-              <p class="field-error">{t(editTagsError)}</p>
+            {#if editErrors.tags}
+              <p id="edit-tags-error" class="field-error">{t(editErrors.tags)}</p>
             {/if}
+            <p id="edit-tags-hint" class="field-hint">{t('ui.tags_hint_edit')}</p>
           </div>
         </div>
 
@@ -278,8 +306,8 @@
         </div>
 
         <div class="action-bar">
-          <button type="submit" class="btn btn-primary" disabled={busy}>
-            {t('ui.save_changes')}
+          <button type="submit" class="btn btn-primary" disabled={busy} aria-busy={busy}>
+            {busy ? t('ui.saving') : t('ui.save_changes')}
           </button>
           <button
             type="button"
@@ -294,10 +322,7 @@
     {:else}
       {#if variables.length > 0}
         <div class="variables-box">
-          <div class="variables-head">
-            <span class="field-label">{t('ui.variables_detected')}</span>
-            <span class="badge">{t('ui.variables_label')}</span>
-          </div>
+          <span class="field-label">{t('ui.variables_detected')}</span>
           <div class="variables-list">
             {#each variables as name (name)}
               <span class="tag-pill mono">{placeholder(name)}</span>
@@ -330,7 +355,7 @@
           </button>
           <button
             type="button"
-            class="btn btn-danger"
+            class="btn btn-danger-quiet"
             disabled={busy}
             onclick={() => void onTrash(detail.id)}
           >
@@ -351,7 +376,7 @@
             type="button"
             class="btn btn-danger"
             disabled={busy}
-            onclick={() => void onDeleteForever(detail.id)}
+            onclick={() => (confirmingDelete = true)}
           >
             <Icon name="trash" size={15} />
             <span>{t('ui.delete_forever')}</span>
@@ -365,7 +390,7 @@
           <ul class="version-list">
             {#each detail.versions as version (version.versionNumber)}
               {@const kindKey = versionKindKey(version.changeKind)}
-              {@const diff = diffFor(version)}
+              {@const previous = previousVersion(version)}
               {@const expanded = openDiff[version.versionNumber] === true}
               <li class="version-item">
                 <div class="version-top">
@@ -395,7 +420,7 @@
                       {t('ui.restore_version')}
                     </button>
                   {/if}
-                  {#if diff}
+                  {#if previous}
                     <button
                       type="button"
                       class="link-btn"
@@ -407,15 +432,17 @@
                   {/if}
                 </div>
 
-                {#if expanded && diff}
+                {#if expanded && previous}
+                  {@const diff = compareVersions(previous, version)}
                   <div class="version-diff">
                     <p class="diff-summary">
                       <span
                         >{t('ui.version_diff_title', {
-                          version: diff.previous.versionNumber,
+                          version: previous.versionNumber,
                         })}</span
                       >
-                      <span class="diff-stats">{t('ui.version_diff_stats', diff.stats)}</span>
+                      <span class="diff-stats">{t('ui.version_diff_stats', { ...diff.stats })}</span
+                      >
                     </p>
                     <ol class="diff-lines">
                       {#each diff.lines.slice(0, DIFF_PREVIEW_LINES) as line, index (index)}
@@ -461,29 +488,26 @@
   />
 {/if}
 
-<style>
-  .detail-backdrop {
-    position: fixed;
-    inset: 0;
-    z-index: var(--z-overlay);
-    display: grid;
-    place-items: center;
-    padding: var(--space-4);
-    background: var(--color-overlay);
-    overflow-y: auto;
-  }
+{#if confirmingDelete}
+  <ConfirmDialog
+    title={t('ui.delete_confirm_title')}
+    body={t('ui.delete_confirm_body', { title: detail.title })}
+    cancelLabel={t('ui.cancel')}
+    confirmLabel={t('ui.delete_confirm_btn')}
+    icon="trash"
+    onCancel={() => (confirmingDelete = false)}
+    onConfirm={() => {
+      confirmingDelete = false;
+      void onDeleteForever(detail.id);
+    }}
+  />
+{/if}
 
+<style>
   .detail-dialog {
-    display: grid;
+    --modal-width: 48rem;
     gap: var(--space-4);
-    width: min(100%, 48rem);
-    max-height: 90dvh;
-    overflow-y: auto;
-    padding: var(--space-5);
-    border: 1px solid var(--color-border-strong);
-    border-radius: var(--radius-lg);
     background: var(--color-bg);
-    box-shadow: var(--shadow-overlay);
   }
 
   .detail-header {
@@ -504,15 +528,14 @@
   }
 
   .detail-meta {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-3);
-    margin: var(--space-2) 0 0;
-    font-size: var(--text-xs);
+    margin-top: var(--space-2);
     color: var(--color-text-muted);
   }
 
   .favorite {
+    display: inline-block;
+    margin-inline-end: var(--space-2);
+    vertical-align: -0.1em;
     color: var(--color-favorite);
   }
 
@@ -544,13 +567,6 @@
     background: var(--color-accent-soft);
   }
 
-  .variables-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-2);
-  }
-
   .variables-list {
     display: flex;
     flex-wrap: wrap;
@@ -579,24 +595,13 @@
 
   .editor {
     display: grid;
-    gap: var(--space-3);
+    gap: var(--space-4);
   }
 
   .edit-body {
     min-height: 10rem;
     font-family: var(--font-mono);
     font-size: var(--text-sm);
-  }
-
-  .field-row {
-    display: grid;
-    gap: var(--space-3);
-  }
-
-  @media (min-width: 40rem) {
-    .field-row {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    }
   }
 
   .versions h3 {
@@ -730,7 +735,6 @@
     .detail-backdrop {
       display: block;
       padding: 0;
-      overflow: hidden;
     }
 
     .detail-dialog {
@@ -749,8 +753,12 @@
       padding-bottom: calc(var(--space-3) + var(--safe-bottom));
     }
 
+    .action-bar .btn {
+      flex: 1 1 auto;
+    }
+
     .copy-button {
-      flex: 1 1 100%;
+      flex-basis: 100%;
     }
   }
 </style>

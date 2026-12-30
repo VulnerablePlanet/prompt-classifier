@@ -2,6 +2,8 @@
   import { onDestroy, onMount } from 'svelte';
   import { api } from '$lib/api/client';
   import type { AppError, AppStatusDto, PromptDetailDto } from '$lib/api/bindings';
+  import { createScrollSpy, revealSection, type ScrollSpy } from '$lib/dom/scroll';
+  import { promptFieldForError } from '$lib/domain/prompt-form';
   import { t } from '$lib/i18n';
   import { createLibraryPrefsStore } from '$lib/stores/library-prefs.svelte';
   import { createSearchStore } from '$lib/stores/search.svelte';
@@ -10,6 +12,7 @@
   import AppShell from '$lib/components/AppShell.svelte';
   import ConfirmDialog from '$lib/components/ConfirmDialog.svelte';
   import EditorScreen from '$lib/components/EditorScreen.svelte';
+  import Icon from '$lib/components/Icon.svelte';
   import LibraryScreen from '$lib/components/LibraryScreen.svelte';
   import PromptDetail from '$lib/components/PromptDetail.svelte';
   import SettingsScreen from '$lib/components/SettingsScreen.svelte';
@@ -28,6 +31,13 @@
 
   const TOAST_OK_MS = 3500;
 
+  /** Anclas del documento único (ADR-038), en orden de aparición. */
+  const SECTIONS: readonly { id: ScreenId; elementId: string; headingId: string }[] = [
+    { id: 'library', elementId: 'biblioteca', headingId: 'library-heading' },
+    { id: 'editor', elementId: 'nuevo', headingId: 'editor-heading' },
+    { id: 'settings', elementId: 'ajustes', headingId: 'settings-heading' },
+  ];
+
   let appStatus = $state<AppStatusDto | null>(null);
   let recovering = $state(false);
   let activeScreen = $state<ScreenId>('library');
@@ -36,12 +46,17 @@
   let activeDetail = $state<PromptDetailDto | null>(null);
   let detailBusy = $state(false);
   let detailHistoryPushed = false;
+  let detailDirty = $state(false);
+  let confirmingDetailClose = $state(false);
 
   let editorDirty = $state(false);
   let editorResetToken = $state(0);
   let pendingOpenId = $state<string | null>(null);
 
+  let modalOpen = $derived(activeDetail !== null || pendingOpenId !== null);
+
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let scrollSpy: ScrollSpy | undefined;
 
   $effect(() => {
     clearTimeout(toastTimer);
@@ -52,9 +67,11 @@
 
   onMount(() => {
     void bootstrap();
+    scrollSpy = createScrollSpy(SECTIONS, (screen) => (activeScreen = screen));
     window.addEventListener('popstate', onPopState);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
+      scrollSpy?.dispose();
       window.removeEventListener('popstate', onPopState);
       window.removeEventListener('beforeunload', onBeforeUnload);
     };
@@ -78,6 +95,10 @@
     // Aviso de actualización al iniciar: no bloquea la carga ni instala nada.
     void updates.startup();
     await Promise.all([taxonomy.load(), search.run()]);
+    // El listado ya muestra su propio error (y su reintento recarga el vocabulario):
+    // aquí solo se avisa si lo que falló fueron las categorías o etiquetas.
+    if (taxonomy.errorCode && search.status !== 'error')
+      toast = { kind: 'error', key: taxonomy.errorCode };
   }
 
   async function restoreStartupBackup(): Promise<void> {
@@ -105,40 +126,43 @@
 
   function onPopState(): void {
     if (!activeDetail) return;
-    activeDetail = null;
+    if (detailDirty) {
+      // "Atrás" ya consumió la entrada: se repone y se pregunta antes de perder texto.
+      history.pushState({ promptvaultDetail: true }, '');
+      confirmingDetailClose = true;
+      return;
+    }
     detailHistoryPushed = false;
+    resetDetail();
+  }
+
+  function resetDetail(): void {
+    activeDetail = null;
+    detailDirty = false;
+    confirmingDetailClose = false;
   }
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {
-    if (!editorDirty) return;
+    if (!editorDirty && !detailDirty) return;
     event.preventDefault();
     event.returnValue = '';
   }
 
   function navigate(screen: ScreenId): void {
+    const section = SECTIONS.find((entry) => entry.id === screen);
+    if (!section) return;
     activeScreen = screen;
-    const sectionId =
-      screen === 'library' ? 'biblioteca' : screen === 'editor' ? 'nuevo' : 'ajustes';
-    const headingId =
-      screen === 'library'
-        ? 'library-heading'
-        : screen === 'editor'
-          ? 'editor-heading'
-          : 'settings-heading';
-    const section = document.getElementById(sectionId);
-    if (typeof section?.scrollIntoView === 'function') {
-      section.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    document.getElementById(headingId)?.focus({ preventScroll: true });
+    scrollSpy?.hold();
+    revealSection(
+      document.getElementById(section.elementId),
+      document.getElementById(section.headingId),
+    );
   }
 
   /** Lleva el foco a la sección de actualizaciones desde el aviso de inicio. */
   function revealUpdates(): void {
     const heading = document.getElementById('updates-heading');
-    if (typeof heading?.scrollIntoView === 'function') {
-      heading.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-    heading?.focus({ preventScroll: true });
+    revealSection(heading, heading);
   }
 
   function requestOpen(id: string): void {
@@ -160,6 +184,7 @@
   async function openDetail(id: string): Promise<void> {
     const res = await api.prompt.get(id);
     if (!res.ok) {
+      if (res.error.code === 'prompt.not_found') prefs.forgetRecent(id);
       toast = { kind: 'error', key: res.error.code };
       return;
     }
@@ -179,8 +204,16 @@
     }
   }
 
+  function requestCloseDetail(): void {
+    if (detailDirty) {
+      confirmingDetailClose = true;
+      return;
+    }
+    closeDetail();
+  }
+
   function closeDetail(): void {
-    activeDetail = null;
+    resetDetail();
     if (detailHistoryPushed) {
       detailHistoryPushed = false;
       history.back();
@@ -214,7 +247,7 @@
       kind: 'copy',
     });
     showOkToast('ui.copied');
-    await search.run();
+    await search.refresh();
     if (activeDetail?.id === detail.id) {
       await refreshDetail(detail.id);
     }
@@ -228,7 +261,7 @@
       toast = { kind: 'error', key: res.error.code };
       return;
     }
-    await search.run();
+    await search.refresh();
     if (activeDetail?.id === id) {
       await refreshDetail(id);
     }
@@ -246,13 +279,14 @@
     const res = await api.prompt.update(payload);
     detailBusy = false;
     if (!res.ok) {
-      if (!res.error.field) {
+      if (promptFieldForError(res.error) === null) {
         toast = { kind: 'error', key: res.error.code };
       }
       return res.error;
     }
     showOkToast('ui.updated_notice');
-    await Promise.all([search.run(), taxonomy.reload(), refreshDetail(payload.id)]);
+    await Promise.all([search.refresh(), taxonomy.reload(), refreshDetail(payload.id)]);
+    if (activeDetail?.id === payload.id) prefs.recordRecent(activeDetail.id, activeDetail.title);
     return null;
   }
 
@@ -265,7 +299,7 @@
       return;
     }
     showOkToast('ui.version_restored');
-    await Promise.all([search.run(), refreshDetail(promptId)]);
+    await Promise.all([search.refresh(), refreshDetail(promptId)]);
   }
 
   async function trashPrompt(id: string): Promise<void> {
@@ -278,7 +312,7 @@
     }
     closeDetail();
     showOkToast('ui.trashed_notice');
-    await search.run();
+    await search.refresh();
   }
 
   async function restorePrompt(id: string): Promise<void> {
@@ -291,7 +325,7 @@
     }
     closeDetail();
     showOkToast('ui.restored_notice');
-    await search.run();
+    await search.refresh();
   }
 
   async function deleteForever(id: string): Promise<void> {
@@ -303,12 +337,13 @@
       return;
     }
     closeDetail();
+    prefs.forgetRecent(id);
     showOkToast('ui.deleted_notice');
-    await Promise.all([search.run(), taxonomy.reload()]);
+    await Promise.all([search.refresh(), taxonomy.reload()]);
   }
 
   async function refreshAfterSave(): Promise<void> {
-    await Promise.all([search.run(), taxonomy.reload()]);
+    await Promise.all([search.refresh(), taxonomy.reload()]);
   }
 
   async function refreshAfterImport(): Promise<void> {
@@ -316,7 +351,12 @@
   }
 </script>
 
-<AppShell {activeScreen} onNavigate={navigate} onNewPrompt={() => navigate('editor')}>
+<AppShell
+  {activeScreen}
+  inert={modalOpen}
+  onNavigate={navigate}
+  onNewPrompt={() => navigate('editor')}
+>
   {#if updates.notify && updates.notice}
     <section class="panel update-notice" aria-labelledby="update-notice-heading">
       <div>
@@ -333,7 +373,7 @@
           aria-label={t('ui.updates_dismiss_notice')}
           onclick={() => updates.dismissNotice()}
         >
-          {t('ui.cancel')}
+          {t('ui.updates_dismiss')}
         </button>
       </div>
     </section>
@@ -365,6 +405,7 @@
       onOpen={requestOpen}
       onCopy={(id: string) => void copyPromptById(id)}
       onToggleFavorite={(id: string) => void toggleFavorite(id)}
+      onNewPrompt={() => navigate('editor')}
       onToast={handleToast}
     />
 
@@ -386,7 +427,8 @@
     categories={taxonomy.categories}
     categoryLabels={taxonomy.labels}
     busy={detailBusy}
-    onClose={closeDetail}
+    onClose={requestCloseDetail}
+    onDirtyChange={(dirty: boolean) => (detailDirty = dirty)}
     onCopy={copyPromptDetail}
     onToggleFavorite={toggleFavorite}
     onSaveEdit={saveEdit}
@@ -397,8 +439,26 @@
   />
 {/if}
 
+{#if confirmingDetailClose}
+  <ConfirmDialog
+    title={t('ui.unsaved_title')}
+    body={t('ui.unsaved_edit_body')}
+    cancelLabel={t('ui.unsaved_keep')}
+    confirmLabel={t('ui.unsaved_edit_discard')}
+    onCancel={() => (confirmingDetailClose = false)}
+    onConfirm={closeDetail}
+  />
+{/if}
+
 {#if pendingOpenId}
-  <ConfirmDialog onKeep={() => (pendingOpenId = null)} onDiscard={discardEditorAndOpen} />
+  <ConfirmDialog
+    title={t('ui.unsaved_title')}
+    body={t('ui.unsaved_body')}
+    cancelLabel={t('ui.unsaved_keep')}
+    confirmLabel={t('ui.unsaved_discard')}
+    onCancel={() => (pendingOpenId = null)}
+    onConfirm={discardEditorAndOpen}
+  />
 {/if}
 
 <div class="toast-region" aria-live="polite">
@@ -409,8 +469,10 @@
         type="button"
         class="toast-close"
         aria-label={t('ui.dismiss')}
-        onclick={() => (toast = null)}>×</button
+        onclick={() => (toast = null)}
       >
+        <Icon name="close" size={16} />
+      </button>
     </div>
   {/if}
 </div>
@@ -440,16 +502,17 @@
     gap: var(--space-4);
   }
 
+  .recovery-panel p {
+    margin: 0;
+  }
+
+  .recovery-panel .btn {
+    justify-self: start;
+  }
+
   .recovery-panel h2 {
     margin: 0;
     font-size: var(--text-xl);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
   }
 
   .toast-region {
@@ -483,21 +546,21 @@
   }
 
   .toast-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex: none;
-    width: 2rem;
-    height: 2rem;
+    width: var(--control-height-sm);
+    height: var(--control-height-sm);
     border: none;
     border-radius: var(--radius-sm);
     background: transparent;
-    font-size: var(--text-lg);
-    line-height: 1;
+    color: inherit;
     cursor: pointer;
-    opacity: 0.8;
   }
 
   .toast-close:hover {
-    opacity: 1;
-    background: rgb(128 128 128 / 0.18);
+    background: var(--color-hover-veil);
   }
 
   @keyframes toast-in {

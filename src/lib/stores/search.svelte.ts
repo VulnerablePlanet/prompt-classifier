@@ -12,6 +12,8 @@ import type { SearchHitDto } from '$lib/api/bindings';
 const DEBOUNCE_MS = 200;
 /** Límite por página (debe coincidir con DEFAULT_LIMIT en Rust). */
 const PAGE_SIZE = 50;
+/** Tope por petición (debe coincidir con MAX_LIMIT en Rust). */
+const MAX_LIMIT = 200;
 
 export function createSearchStore() {
   let text = $state('');
@@ -21,6 +23,8 @@ export function createSearchStore() {
 
   let items = $state<SearchHitDto[]>([]);
   let status = $state<'idle' | 'loading' | 'error'>('idle');
+  /** `true` tras la primera respuesta: antes no se sabe si la biblioteca está vacía. */
+  let loaded = $state(false);
   let errorCode = $state<string | null>(null);
   let hasMore = $state(false);
   let loadingMore = $state(false);
@@ -42,11 +46,12 @@ export function createSearchStore() {
     favOnly: boolean,
     trashOnly: boolean,
     offset: number,
+    limit = PAGE_SIZE,
   ) {
     if (query !== null && query.trim().length > 0 && !trashOnly && !favOnly && catId === null) {
       return api.prompt.search({
         text: query,
-        limit: String(PAGE_SIZE),
+        limit: String(limit),
         offset: String(offset),
       });
     }
@@ -57,7 +62,7 @@ export function createSearchStore() {
     if (query !== null && query.trim().length > 0) {
       return api.prompt.search({
         text: query,
-        limit: String(PAGE_SIZE),
+        limit: String(limit),
         offset: String(offset),
       });
     }
@@ -66,7 +71,7 @@ export function createSearchStore() {
       categoryId: catId,
       favoritesOnly: favOnly,
       trashedOnly: trashOnly,
-      limit: String(PAGE_SIZE),
+      limit: String(limit),
       offset: String(offset),
     });
   }
@@ -94,16 +99,64 @@ export function createSearchStore() {
       return;
     }
 
+    loaded = true;
     if (result.ok) {
       items = result.value.items;
       hasMore = result.value.hasMore;
       status = 'idle';
     } else {
-      items = [];
-      hasMore = false;
-      errorCode = result.error.code;
-      status = 'error';
+      fail(result.error.code);
     }
+  }
+
+  function fail(code: string): void {
+    items = [];
+    hasMore = false;
+    errorCode = code;
+    status = 'error';
+  }
+
+  /**
+   * Vuelve a leer lo que ya está en pantalla tras una acción sobre un prompt.
+   *
+   * A diferencia de `run()`, conserva las páginas cargadas y no pasa por
+   * `loading`: copiar o marcar un favorito no debe hacer parpadear la lista ni
+   * devolver al usuario a la primera página.
+   */
+  async function refresh(): Promise<void> {
+    if (!loaded || status !== 'idle') {
+      await run();
+      return;
+    }
+    const mine = (sequence += 1);
+    loadingMore = false;
+    moreErrorCode = null;
+
+    const target = Math.max(items.length, 1);
+    const fresh: SearchHitDto[] = [];
+    let more = true;
+    while (more && fresh.length < target) {
+      const pages = Math.ceil((target - fresh.length) / PAGE_SIZE);
+      const result = await fetchPage(
+        activeQuery,
+        activeCategoryId,
+        activeFavoritesOnly,
+        activeTrashedOnly,
+        fresh.length,
+        Math.min(pages * PAGE_SIZE, MAX_LIMIT),
+      );
+      if (mine !== sequence || disposed) {
+        return;
+      }
+      if (!result.ok) {
+        fail(result.error.code);
+        return;
+      }
+      fresh.push(...result.value.items);
+      more = result.value.hasMore && result.value.items.length > 0;
+    }
+    items = fresh;
+    hasMore = more;
   }
 
   async function loadMore(): Promise<void> {
@@ -203,6 +256,9 @@ export function createSearchStore() {
     get status(): 'idle' | 'loading' | 'error' {
       return status;
     },
+    get loaded(): boolean {
+      return loaded;
+    },
     get errorCode(): string | null {
       return errorCode;
     },
@@ -219,6 +275,7 @@ export function createSearchStore() {
       return moreErrorCode;
     },
     run,
+    refresh,
     apply,
     loadMore,
     dispose,

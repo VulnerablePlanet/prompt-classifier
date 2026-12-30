@@ -119,9 +119,11 @@
 </script>
 
 <section id="ajustes" class="settings-screen" aria-labelledby="settings-heading">
-  <header class="settings-head">
-    <p class="eyebrow">{t('ui.nav_settings')}</p>
-    <h2 id="settings-heading" tabindex="-1">{t('ui.nav_settings')}</h2>
+  <header class="section-head">
+    <div>
+      <p class="eyebrow">{t('ui.nav_settings')}</p>
+      <h2 id="settings-heading" tabindex="-1">{t('ui.settings_heading')}</h2>
+    </div>
   </header>
 
   <section class="panel vault-panel" aria-labelledby="vault-heading">
@@ -181,7 +183,9 @@
   </section>
 
   <section class="panel updates-panel" aria-labelledby="updates-heading">
-    <h3 id="updates-heading" tabindex="-1">{t('ui.updates_heading')}</h3>
+    <header class="panel-head">
+      <h3 id="updates-heading" tabindex="-1">{t('ui.updates_heading')}</h3>
+    </header>
     {#if updates.supported}
       <p class="field-hint">{t('ui.updates_description')}</p>
       <label class="checkbox-row">
@@ -319,17 +323,8 @@
 <style>
   .settings-screen {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
-  }
-
-  .settings-head h2 {
-    margin: var(--space-1) 0 0;
-    font-size: var(--text-xl);
-  }
-
-  .settings-head h2:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
   }
 
   .vault-panel,
@@ -352,33 +347,15 @@
     font-size: var(--text-lg);
   }
 
-  .updates-panel h3:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
-  }
-
-  .field-row {
-    display: grid;
-    gap: var(--space-4);
-    align-items: start;
-  }
-
-  @media (min-width: 40rem) {
-    .field-row {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    }
-  }
-
   .paste-row {
     display: flex;
     gap: var(--space-2);
   }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
+  @media (max-width: 39.99rem) {
+    .paste-row {
+      flex-direction: column;
+    }
   }
 
   .update-status {

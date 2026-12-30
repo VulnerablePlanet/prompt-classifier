@@ -14,7 +14,25 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Guardado de borradores: aviso de cambios sin guardar al abrir otro prompt, con opción de seguir editando o descartar y abrir; `Ctrl+Enter` sigue guardando y `beforeunload` protege la salida.
 - Navegación del detalle integrada en el historial del navegador: se cierra con su botón, `Escape` o el gesto/atrás del sistema.
 - Base de documentación para el Modo Comunidad opt-in (no activo en esta versión): ADR-038…ADR-044, modelo de amenazas T-01…T-20, esqueleto OpenAPI `/v1` y borrador de privacidad v2 que mantiene intactas las garantías del modo local.
+- Confirmación antes de eliminar un prompt definitivamente y antes de cerrar un detalle con una edición sin guardar (botón, `Escape` o «atrás» del sistema).
+- Biblioteca: «Limpiar filtros», «Reintentar» si falla la lectura, acceso directo para crear el primer prompt y aviso de que la búsqueda por texto no aplica los filtros.
+- `Ctrl+Enter` también guarda al editar desde el detalle, y enlace «Saltar al contenido» para navegación por teclado.
 - Flag de compilación `FEATURE_FLAGS.communityMode` desactivado; Ajustes muestra el Modo Comunidad como «Próximamente» sin formularios de cuenta ni conexiones de red nuevas.
+
+### Cambiado
+
+- Sistema visual consolidado en `src/app.css`: diálogos, encabezados de sección, filas de campos y metadatos comparten definición. Con puntero táctil todos los controles alcanzan 44 px.
+- «Mover a papelera» deja de competir con la acción primaria por ser reversible; el rojo sólido queda para lo irreversible.
+- El formulario de categoría nueva aparece junto al selector de categoría.
+
+### Corregido
+
+- Los diálogos aíslan el fondo, bloquean su desplazamiento y devuelven el foco al cerrarse.
+- Copiar o marcar un favorito ya no devuelve la lista a la primera página.
+- Los errores de etiqueta o categoría al editar, y los de carga del vocabulario, ya no quedan ocultos.
+- Los títulos y controles enfocados no quedan tapados por las barras fijas; la navegación refleja la sección visible y respeta `prefers-reduced-motion`.
+- Los prompts eliminados desaparecen de «Recientes», y la página no se desborda a 320 px.
+- El historial calcula la comparación de cada versión solo al desplegarla.
 
 ## [0.1.1] - 2026-12-20
 

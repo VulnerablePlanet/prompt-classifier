@@ -7,11 +7,14 @@
 
   let {
     activeScreen = 'library',
+    inert = false,
     onNavigate,
     onNewPrompt,
     children,
   }: {
     activeScreen?: ScreenId;
+    /** Hay un diálogo modal abierto: nada del fondo recibe foco ni clics. */
+    inert?: boolean;
     onNavigate: (screen: ScreenId) => void;
     onNewPrompt: () => void;
     children: Snippet;
@@ -26,9 +29,15 @@
     { id: 'editor', labelKey: 'ui.nav_new', icon: 'plus' },
     { id: 'settings', labelKey: 'ui.nav_settings', icon: 'settings' },
   ];
+
+  let main = $state<HTMLElement>();
 </script>
 
-<div class="shell">
+<div class="shell" {inert}>
+  <button type="button" class="btn btn-primary skip-link" onclick={() => main?.focus()}>
+    {t('ui.skip_to_content')}
+  </button>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
@@ -83,15 +92,18 @@
     </div>
   </nav>
 
-  <main class="main-content" id="main-content">
+  <main class="main-content" id="main-content" tabindex="-1" bind:this={main}>
     <div class="content-column">
       {@render children()}
     </div>
   </main>
 
-  <button type="button" class="fab" aria-label={t('ui.nav_new_prompt')} onclick={onNewPrompt}>
-    <Icon name="plus" size={24} />
-  </button>
+  {#if activeScreen !== 'editor'}
+    <!-- En el propio editor no lleva a ningún sitio y taparía el formulario. -->
+    <button type="button" class="fab" aria-label={t('ui.nav_new_prompt')} onclick={onNewPrompt}>
+      <Icon name="plus" size={24} />
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -100,6 +112,18 @@
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     grid-template-rows: var(--topbar-height) minmax(0, 1fr);
     min-height: 100dvh;
+  }
+
+  /* Visible solo al recibir el foco del teclado. */
+  .skip-link {
+    position: fixed;
+    top: calc(var(--space-2) + var(--safe-top));
+    left: calc(var(--space-3) + var(--safe-left));
+    z-index: var(--z-overlay);
+  }
+
+  .skip-link:not(:focus) {
+    transform: translateY(-200%);
   }
 
   .topbar {
@@ -265,6 +289,10 @@
 
   /* ---- Contenido -------------------------------------------------------- */
 
+  .main-content:focus {
+    outline: none;
+  }
+
   .main-content {
     grid-column: 2;
     grid-row: 2;
@@ -278,6 +306,7 @@
     width: min(100%, var(--content-width));
     margin-inline: auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
   }
 
@@ -323,7 +352,7 @@
       border-right: none;
       border-top: 1px solid var(--color-border);
       background: var(--color-surface);
-      box-shadow: 0 -4px 16px rgb(15 23 42 / 8%);
+      box-shadow: var(--shadow-bottom-nav);
       z-index: var(--z-bottom-nav);
     }
 

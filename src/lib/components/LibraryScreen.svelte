@@ -13,6 +13,7 @@
     onOpen,
     onCopy,
     onToggleFavorite,
+    onNewPrompt,
     onToast,
   }: {
     search: ReturnType<typeof createSearchStore>;
@@ -21,10 +22,14 @@
     onOpen: (id: string) => void;
     onCopy: (id: string) => void;
     onToggleFavorite: (id: string) => void;
+    onNewPrompt: () => void;
     onToast: (payload: { kind: 'ok' | 'error'; key: string }) => void;
   } = $props();
 
-  let isSearching = $derived(search.status === 'loading');
+  let searchInput = $state<HTMLInputElement>();
+
+  // Hasta la primera respuesta no se puede afirmar que la biblioteca esté vacía.
+  let isSearching = $derived(search.status === 'loading' || !search.loaded);
 
   let resultsLabel = $derived.by(() => {
     if (isSearching) return t('ui.searching');
@@ -38,11 +43,13 @@
       : tc('ui.results', search.items.length);
   });
 
-  let hasActiveFilter = $derived(
-    search.text.trim().length > 0 ||
-      search.categoryId !== null ||
-      search.favoritesOnly ||
-      search.trashedOnly,
+  let hasText = $derived(search.text.trim().length > 0);
+  let hasFilter = $derived(
+    search.categoryId !== null || search.favoritesOnly || search.trashedOnly,
+  );
+  let hasActiveFilter = $derived(hasText || hasFilter);
+  let isEmptyLibrary = $derived(
+    !isSearching && search.status === 'idle' && !search.hasResults && !hasActiveFilter,
   );
 
   let showRecents = $derived(
@@ -74,6 +81,17 @@
     if (saved) onToast({ kind: 'ok', key: 'ui.search_saved' });
   }
 
+  function clearFilters(): void {
+    search.apply({ text: '', categoryId: null, favoritesOnly: false, trashedOnly: false });
+    // El botón desaparece al limpiar: el foco pasa al buscador, no al vacío.
+    searchInput?.focus();
+  }
+
+  function retry(): void {
+    void search.run();
+    if (taxonomy.status === 'error') void taxonomy.reload();
+  }
+
   function applySaved(entry: SavedSearch): void {
     search.apply({
       text: entry.text,
@@ -102,6 +120,8 @@
           type="search"
           class="control search-input"
           aria-controls="search-results"
+          aria-describedby={hasText && hasFilter ? 'filter-note' : undefined}
+          bind:this={searchInput}
           value={search.text}
           oninput={(event) => {
             search.text = event.currentTarget.value;
@@ -136,7 +156,7 @@
           aria-pressed={search.favoritesOnly}
           onclick={() => (search.favoritesOnly = !search.favoritesOnly)}
         >
-          <span aria-hidden="true">★</span>
+          <Icon name="star" size={14} filled={search.favoritesOnly} />
           <span>{t('ui.filter_favorites')}</span>
         </button>
         <button
@@ -145,10 +165,16 @@
           aria-pressed={search.trashedOnly}
           onclick={() => (search.trashedOnly = !search.trashedOnly)}
         >
-          {t('ui.filter_trash')}
+          <Icon name="trash" size={14} />
+          <span>{t('ui.filter_trash')}</span>
         </button>
       </div>
     </div>
+
+    {#if hasText && hasFilter}
+      <!-- `prompt_search` no admite filtros: se dice, en vez de aparentar que se aplican. -->
+      <p id="filter-note" class="field-hint">{t('ui.filters_ignored')}</p>
+    {/if}
 
     {#if prefs.savedSearches.length > 0 || hasActiveFilter}
       <div class="saved-bar">
@@ -159,7 +185,12 @@
             </span>
             {#each prefs.savedSearches as entry (entry.id)}
               <span class="saved-chip">
-                <button type="button" class="saved-apply" onclick={() => applySaved(entry)}>
+                <button
+                  type="button"
+                  class="saved-apply"
+                  title={entry.label}
+                  onclick={() => applySaved(entry)}
+                >
                   {entry.label}
                 </button>
                 <button
@@ -175,14 +206,16 @@
           </div>
         {/if}
         {#if hasActiveFilter}
-          <button
-            type="button"
-            class="btn btn-secondary btn-sm save-search-btn"
-            onclick={saveCurrentSearch}
-          >
-            <span aria-hidden="true">+</span>
-            <span>{t('ui.save_search')}</span>
-          </button>
+          <div class="filter-actions">
+            <button type="button" class="btn btn-secondary btn-sm" onclick={clearFilters}>
+              <Icon name="close" size={14} />
+              <span>{t('ui.clear_filters')}</span>
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick={saveCurrentSearch}>
+              <Icon name="plus" size={14} />
+              <span>{t('ui.save_search')}</span>
+            </button>
+          </div>
         {/if}
       </div>
     {/if}
@@ -192,7 +225,12 @@
         <span id="recent-label" class="row-label">{t('ui.recent_heading')}</span>
         <div class="recent-items">
           {#each prefs.recent as entry (entry.id)}
-            <button type="button" class="chip recent-chip" onclick={() => onOpen(entry.id)}>
+            <button
+              type="button"
+              class="chip recent-chip"
+              title={entry.title}
+              onclick={() => onOpen(entry.id)}
+            >
               <Icon name="restore" size={14} />
               <span>{entry.title}</span>
             </button>
@@ -201,7 +239,22 @@
       </div>
     {/if}
 
-    <p class="results-status" role="status">{resultsLabel}</p>
+    <div class="results-head">
+      <p class="results-status" class:is-error={search.status === 'error'} role="status">
+        {resultsLabel}
+      </p>
+      {#if search.status === 'error'}
+        <button type="button" class="btn btn-secondary btn-sm" onclick={retry}>
+          <Icon name="restore" size={14} />
+          <span>{t('ui.retry')}</span>
+        </button>
+      {:else if isEmptyLibrary}
+        <button type="button" class="btn btn-primary btn-sm" onclick={onNewPrompt}>
+          <Icon name="plus" size={14} />
+          <span>{t('ui.create_first')}</span>
+        </button>
+      {/if}
+    </div>
     <ul id="search-results" class="results" aria-busy={isSearching}>
       {#each search.items as hit (hit.id)}
         <li>
@@ -240,16 +293,6 @@
     gap: var(--space-4);
   }
 
-  .section-head h2 {
-    margin: var(--space-1) 0 0;
-    font-size: var(--text-xl);
-  }
-
-  .section-head h2:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
-  }
-
   .search-box {
     position: relative;
   }
@@ -282,6 +325,8 @@
   .filter-chips {
     display: flex;
     flex-wrap: wrap;
+    align-items: center;
+    min-height: var(--control-height);
     gap: var(--space-2);
   }
 
@@ -298,7 +343,13 @@
     align-items: center;
     justify-content: space-between;
     gap: var(--space-2);
-    padding-top: var(--space-1);
+  }
+
+  .filter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-inline-start: auto;
   }
 
   .saved-group {
@@ -335,8 +386,8 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 1.75rem;
-    height: 1.75rem;
+    width: calc(var(--control-height-sm) - var(--space-2));
+    height: calc(var(--control-height-sm) - var(--space-2));
     margin-right: 0.15rem;
     border: none;
     border-radius: var(--radius-full);
@@ -366,15 +417,32 @@
   .recent-chip {
     flex: none;
     max-width: 16rem;
+  }
+
+  /* La elipsis exige un bloque: no actúa sobre el propio contenedor flex. */
+  .recent-chip span {
+    min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .results-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
   }
 
   .results-status {
     margin: 0;
     font-size: var(--text-sm);
     color: var(--color-text-muted);
+  }
+
+  .results-status.is-error {
+    font-weight: 500;
+    color: var(--color-danger-text);
   }
 
   .results {
