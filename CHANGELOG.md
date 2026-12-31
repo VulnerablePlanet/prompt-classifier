@@ -16,6 +16,10 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Base de documentación para el Modo Comunidad opt-in (no activo en esta versión): ADR-038…ADR-044, modelo de amenazas T-01…T-20, esqueleto OpenAPI `/v1` y borrador de privacidad v2 que mantiene intactas las garantías del modo local.
 - Flag de compilación `FEATURE_FLAGS.communityMode` desactivado; Ajustes muestra el Modo Comunidad como «Próximamente» sin formularios de cuenta ni conexiones de red nuevas.
 
+### Corregido
+
+- El primer arranque ya no falla de forma intermitente al crear la base de datos: el migrador usa una sola conexión de principio a fin, en lugar de repartir las migraciones entre varias del pool con el esquema desactualizado en memoria.
+
 ## [0.1.1] - 2026-12-20
 
 Primera versión con actualizaciones automáticas en escritorio. Disponible en [GitHub Releases](https://github.com/VulnerablePlanet/prompt-classifier/releases/tag/v0.1.1).

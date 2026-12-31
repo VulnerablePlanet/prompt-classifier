@@ -366,3 +366,39 @@ async fn restore_latest_backup_recupera_una_base_corrupta() {
         MigrationOutcome::Migrated { from: 2, .. }
     ));
 }
+
+/// Regresión: con varias conexiones ociosas, el pool las reparte por turnos. Si
+/// cada migración pide la suya, la 0004 (`RENAME COLUMN revision`) puede caer en
+/// una conexión que guarda en memoria el esquema de la 0001 y falla con
+/// `no such column: "revision"`. Con carga de CPU bastaba para romper el primer
+/// arranque; aquí las conexiones se abren a propósito para no depender del azar.
+#[tokio::test]
+async fn una_base_nueva_migra_con_cualquier_numero_de_conexiones_ociosas() {
+    for conexiones in 1..=8 {
+        let dir = tempfile::TempDir::new().expect("crear directorio temporal");
+        let db_path = dir.path().join("test.db");
+        let db = Database::open(&db_path).await.expect("abrir base temporal");
+
+        let mut abiertas = Vec::new();
+        for _ in 0..conexiones {
+            abiertas.push(db.pool().acquire().await.expect("abrir conexión"));
+        }
+        for conexion in abiertas {
+            // `drop` devuelve la conexión en segundo plano; se espera
+            // a que esté ociosa para fijar el orden de la cola.
+            let ociosas = db.pool().num_idle();
+            drop(conexion);
+            while db.pool().num_idle() == ociosas {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        let outcome = migrator::ensure_schema(db.pool(), &db_path, &SystemClock)
+            .await
+            .unwrap_or_else(|error| panic!("con {conexiones} conexiones: {error:?}"));
+        assert!(matches!(
+            outcome,
+            MigrationOutcome::Migrated { from: 0, .. }
+        ));
+    }
+}

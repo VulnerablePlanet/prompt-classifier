@@ -10,7 +10,7 @@
 
 use std::path::Path;
 
-use sqlx::SqlitePool;
+use sqlx::{Connection, SqliteConnection, SqlitePool};
 
 use crate::errors::AppError;
 use crate::infrastructure::clock::Clock;
@@ -31,6 +31,12 @@ pub enum MigrationOutcome {
 
 /// Deja el esquema en la última versión, o falla sin romper datos.
 ///
+/// Todo el proceso usa UNA sola conexión. Cada conexión guarda en memoria su
+/// copia del esquema y SQLite no la refresca antes de rechazar un `ALTER TABLE
+/// … RENAME COLUMN`: si cada migración pidiera la suya al pool, una renombrada
+/// podría caer en una conexión que aún no vio la columna creada desde otra y
+/// fallar con `no such column`.
+///
 /// # Errors
 /// - [`AppError`] con código `migration.checksum_mismatch` si una migración ya
 ///   aplicada no coincide con su checksum (archivo alterado).
@@ -42,6 +48,8 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
     db_path: &Path,
     clock: &C,
 ) -> Result<MigrationOutcome, AppError> {
+    let mut conn = pool.acquire().await?;
+
     sqlx::query(
         "CREATE TABLE IF NOT EXISTS schema_version (
             version     INTEGER PRIMARY KEY,
@@ -50,11 +58,11 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
             applied_at  TEXT    NOT NULL
          )",
     )
-    .execute(pool)
+    .execute(&mut *conn)
     .await?;
 
     let current: i64 = sqlx::query_scalar("SELECT COALESCE(MAX(version), 0) FROM schema_version")
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?;
 
     // Downgrade: la base la migró una versión más nueva de la app. Seguir
@@ -70,7 +78,7 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
         ));
     }
 
-    verify_applied_checksums(pool, current).await?;
+    verify_applied_checksums(&mut conn, current).await?;
 
     let pending: Vec<&MigrationDef> = MIGRATIONS
         .iter()
@@ -78,12 +86,12 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
         .collect();
 
     if pending.is_empty() {
-        verify_invariants(pool).await?;
+        verify_invariants(&mut conn).await?;
         return Ok(MigrationOutcome::UpToDate);
     }
 
     if current > 0 {
-        backup_database(pool, db_path, clock).await?;
+        backup_database(&mut conn, db_path, clock).await?;
     }
 
     for migration in &pending {
@@ -92,10 +100,10 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
             name = migration.name,
             "aplicando migración"
         );
-        apply_migration(pool, migration, clock).await?;
+        apply_migration(&mut conn, migration, clock).await?;
     }
 
-    verify_invariants(pool).await?;
+    verify_invariants(&mut conn).await?;
 
     Ok(MigrationOutcome::Migrated {
         from: current,
@@ -105,7 +113,10 @@ pub async fn ensure_schema<C: Clock + ?Sized>(
 
 /// Requisito 2: compara el checksum almacenado vs. el embebido de cada
 /// migración ya aplicada. Si difieren, alguien editó un archivo publicado.
-async fn verify_applied_checksums(pool: &SqlitePool, current: i64) -> Result<(), AppError> {
+async fn verify_applied_checksums(
+    conn: &mut SqliteConnection,
+    current: i64,
+) -> Result<(), AppError> {
     for migration in MIGRATIONS {
         if migration.version > current {
             continue;
@@ -113,7 +124,7 @@ async fn verify_applied_checksums(pool: &SqlitePool, current: i64) -> Result<(),
         let stored: Option<String> =
             sqlx::query_scalar("SELECT checksum FROM schema_version WHERE version = ?1")
                 .bind(migration.version)
-                .fetch_optional(pool)
+                .fetch_optional(&mut *conn)
                 .await?;
 
         if stored.as_deref() != Some(migration.checksum) {
@@ -131,13 +142,13 @@ async fn verify_applied_checksums(pool: &SqlitePool, current: i64) -> Result<(),
 
 /// Requisito 4: una migración = una transacción.
 async fn apply_migration<C: Clock + ?Sized>(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     migration: &MigrationDef,
     clock: &C,
 ) -> Result<(), AppError> {
     // `BEGIN IMMEDIATE`: si otra instancia de la app migra a la vez, una espera
     // a la otra en lugar de fallar a mitad de camino.
-    let mut transaction = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let mut transaction = conn.begin_with("BEGIN IMMEDIATE").await?;
 
     sqlx::raw_sql(migration.sql)
         .execute(&mut *transaction)
@@ -164,7 +175,7 @@ async fn apply_migration<C: Clock + ?Sized>(
 /// incluye lo que siga en el `-wal` y no depende de que nadie escriba mientras
 /// se copia el archivo (lo que sí exigía `std::fs::copy`).
 async fn backup_database<C: Clock + ?Sized>(
-    pool: &SqlitePool,
+    conn: &mut SqliteConnection,
     db_path: &Path,
     clock: &C,
 ) -> Result<(), AppError> {
@@ -183,7 +194,7 @@ async fn backup_database<C: Clock + ?Sized>(
 
     sqlx::query("VACUUM INTO ?1")
         .bind(target)
-        .execute(pool)
+        .execute(&mut *conn)
         .await?;
 
     retain_last_n(&backup_dir, BACKUP_RETENTION);
@@ -311,9 +322,9 @@ fn is_transient_lock(error: &std::io::Error) -> bool {
 }
 
 /// Requisito 6: el esquema quedó completo, íntegro y con FTS5 operativo (spike R-01).
-async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
+async fn verify_invariants(conn: &mut SqliteConnection) -> Result<(), AppError> {
     let quick_check: String = sqlx::query_scalar("PRAGMA quick_check(1)")
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?;
     if quick_check != "ok" {
         return Err(AppError::fatal(
@@ -330,7 +341,7 @@ async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
                         'usage_event', 'app_setting', 'prompt_fts', 'schema_version',
                         'outbox', 'sync_state')",
     )
-    .fetch_one(pool)
+    .fetch_one(&mut *conn)
     .await?;
 
     if tables != EXPECTED_TABLES {
@@ -341,7 +352,7 @@ async fn verify_invariants(pool: &SqlitePool) -> Result<(), AppError> {
     }
 
     let fts5: i64 = sqlx::query_scalar("SELECT sqlite_compileoption_used('ENABLE_FTS5')")
-        .fetch_one(pool)
+        .fetch_one(&mut *conn)
         .await?;
 
     if fts5 != 1 {
