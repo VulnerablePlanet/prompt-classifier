@@ -2,11 +2,17 @@
  * i18n mínimo (RNF-07). Las claves son los códigos estables de error de Rust
  * más cadenas de UI; el fallback siempre es la clave misma (nunca se rompe).
  */
-import es from './es.json';
+import { COMMUNITY_BUILD } from '$lib/config/features';
+import communityEn from './community.en.json';
+import communityEs from './community.es.json';
 import en from './en.json';
+import es from './es.json';
 import { locale } from './locale.svelte';
 
-const catalogs: Record<Locale, Record<string, string>> = { es, en };
+// Los textos de Comunidad solo viajan en su build (ADR-039).
+const catalogs: Record<Locale, Record<string, string>> = COMMUNITY_BUILD
+  ? { es: { ...es, ...communityEs }, en: { ...en, ...communityEn } }
+  : { es, en };
 
 export type Locale = 'es' | 'en';
 

@@ -224,7 +224,9 @@ paths:
     post:
       tags: [auth]
       summary: Restablece contraseña con token de un solo uso
-      description: Al completarse revoca todas las sesiones y refresh tokens del usuario.
+      description: |
+        Al completarse revoca todas las sesiones y refresh tokens del usuario, y
+        da el correo por verificado (el token se recibió en él).
       requestBody:
         required: true
         content:
@@ -406,6 +408,9 @@ paths:
         Solo devuelve snapshots con `status = published`. `q` busca en título
         y cuerpo (ILIKE con comodines escapados, máx. 200). `sort=relevance`
         usa similitud de trigramas. Cursor opaco base64url de `o:<offset>`.
+        La sesión es opcional: con ella cada prompt incluye `viewer` y la
+        respuesta no se puede cachear; una sesión inválida responde 401.
+      security: [{}, { bearerAuth: [] }]
       parameters:
         - name: q
           in: query
@@ -418,7 +423,7 @@ paths:
           schema: { type: string, maxLength: 64 }
         - name: sort
           in: query
-          schema: { type: string, enum: [recent, popular, relevance], default: recent }
+          schema: { type: string, enum: [recent, popular, stars, relevance], default: recent }
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
@@ -597,6 +602,118 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+
+  /v1/community/prompts/{id}/save:
+    put:
+      tags: [community]
+      summary: Guarda un prompt en la lista privada de la cuenta
+      description: |
+        Idempotente. Solo lo ve quien lo guarda; no altera ningún contador.
+      security: [{ bearerAuth: [] }]
+      parameters: &saveParams
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': &saveMarks
+          description: Estado de las marcas de la cuenta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityMarks' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404': &saveNotFound
+          description: Prompt inexistente o no publicado (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    delete:
+      tags: [community]
+      summary: Quita un prompt de los guardados
+      description: Idempotente. También funciona si el autor ya retiró el prompt.
+      security: [{ bearerAuth: [] }]
+      parameters: *saveParams
+      responses:
+        '200': *saveMarks
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404': *saveNotFound
+
+  /v1/community/prompts/{id}/star:
+    put:
+      tags: [community]
+      summary: Da una estrella (requiere email verificado)
+      description: |
+        Idempotente e independiente de guardar. Suma uno a `starCount`, salvo que
+        la cuenta sea la autora del prompt. No se publica quién la dio.
+      security: [{ bearerAuth: [] }]
+      parameters: &starParams
+        - name: id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200': &starMarks
+          description: Estado de las marcas de la cuenta
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityMarks' }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Email sin verificar (`auth.email_not_verified`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+        '404': &starNotFound
+          description: Prompt inexistente o no publicado (`community.not_found`)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ErrorEnvelope' }
+    delete:
+      tags: [community]
+      summary: Quita la estrella
+      description: Idempotente. También funciona si el autor ya retiró el prompt.
+      security: [{ bearerAuth: [] }]
+      parameters: *starParams
+      responses:
+        '200': *starMarks
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404': *starNotFound
+
+  /v1/me/community/{collection}:
+    get:
+      tags: [community]
+      summary: Lista personal de la cuenta (publicados, guardados o con estrella)
+      description: |
+        Privada, de más reciente a más antiguo. `published` incluye las
+        publicaciones ocultas o en revisión, no las retiradas. En `saved` y
+        `starred`, lo que ya no es visible llega con `status = unavailable` y
+        `prompt = null`, sin decir el motivo.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - name: collection
+          in: path
+          required: true
+          schema: { type: string, enum: [published, saved, starred] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - name: cursor
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: Página de la lista
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommunityCollectionPage' }
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
 
   /v1/reports:
     post:
@@ -781,6 +898,7 @@ components:
         - license
         - status
         - copyCount
+        - starCount
         - publishedAt
         - updatedAt
         - tags
@@ -795,6 +913,7 @@ components:
         license: { type: string }
         status: { type: string }
         copyCount: { type: integer }
+        starCount: { type: integer }
         publishedAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         removedAt: { type: [string, 'null'], format: date-time }
@@ -840,7 +959,7 @@ components:
               items: { $ref: '#/components/schemas/ExportSyncRecord' }
         community:
           type: object
-          required: [prompts, reports]
+          required: [prompts, reports, saved, starred]
           properties:
             prompts:
               type: array
@@ -848,6 +967,16 @@ components:
             reports:
               type: array
               items: { $ref: '#/components/schemas/ExportReport' }
+            saved: &exportMarks
+              type: array
+              description: Solo referencias; el contenido es de su autor
+              items:
+                type: object
+                required: [communityPromptId, createdAt]
+                properties:
+                  communityPromptId: { type: string }
+                  createdAt: { type: string, format: date-time }
+            starred: *exportMarks
 
     SyncEntityType:
       type: string
@@ -937,7 +1066,17 @@ components:
 
     CommunityPromptSummary:
       type: object
-      required: [id, title, excerpt, authorName, tags, license, copyCount, publishedAt]
+      required:
+        - id
+        - title
+        - excerpt
+        - authorName
+        - tags
+        - license
+        - copyCount
+        - starCount
+        - publishedAt
+        - viewer
       properties:
         id: { type: string }
         title: { type: string, maxLength: 200 }
@@ -950,7 +1089,47 @@ components:
           items: { type: string }
         license: { type: string, enum: [CC0-1.0, CC-BY-4.0, MIT] }
         copyCount: { type: integer }
+        starCount: { type: integer, description: Sin contar la estrella del autor }
         publishedAt: { type: string, format: date-time }
+        viewer:
+          description: Relación de la cuenta con el prompt; `null` sin sesión
+          oneOf:
+            - $ref: '#/components/schemas/CommunityViewer'
+            - type: 'null'
+    CommunityViewer:
+      type: object
+      required: [saved, starred, isAuthor]
+      properties:
+        saved: { type: boolean }
+        starred: { type: boolean }
+        isAuthor: { type: boolean }
+    CommunityMarks:
+      type: object
+      required: [saved, starred, starCount]
+      properties:
+        saved: { type: boolean }
+        starred: { type: boolean }
+        starCount: { type: integer }
+    CommunityCollectionPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, addedAt, status, prompt]
+            properties:
+              id: { type: string }
+              addedAt: { type: string, format: date-time }
+              status:
+                type: string
+                enum: [published, hidden, pending_review, unavailable]
+              prompt:
+                oneOf:
+                  - $ref: '#/components/schemas/CommunityPromptSummary'
+                  - type: 'null'
+        nextCursor: { type: [string, 'null'] }
     CommunityPrompt:
       allOf:
         - $ref: '#/components/schemas/CommunityPromptSummary'

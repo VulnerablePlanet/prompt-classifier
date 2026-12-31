@@ -157,6 +157,13 @@ export function createLibraryPrefsStore() {
     writeStored(RECENT_PROMPTS_STORAGE_KEY, recent);
   }
 
+  /** Olvida un prompt que ya no existe: su acceso directo solo daría error. */
+  function forgetRecent(id: IdString): void {
+    if (!recent.some((entry) => entry.id === id)) return;
+    recent = recent.filter((entry) => entry.id !== id);
+    writeStored(RECENT_PROMPTS_STORAGE_KEY, recent);
+  }
+
   return {
     get savedSearches(): SavedSearch[] {
       return savedSearches;
@@ -167,5 +174,6 @@ export function createLibraryPrefsStore() {
     saveSearch,
     removeSearch,
     recordRecent,
+    forgetRecent,
   };
 }

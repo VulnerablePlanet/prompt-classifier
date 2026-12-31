@@ -11,7 +11,7 @@ export default tseslint.config(
       'dist/**',
       'src-tauri/**',
       'src/lib/api/bindings.ts', // GENERADO por tauri-specta: no se edita a mano
-      'src/lib/api/bindings.community.ts', // GENERADO por `gen:bindings:community`; no se versiona
+      'src/lib/api/bindings.community.ts', // GENERADO por `gen:bindings:community`
       // Scripts de build en Node puro (fuera del tsconfig de la app); Prettier sí los verifica.
       'scripts/**',
     ],

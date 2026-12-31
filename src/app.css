@@ -31,6 +31,8 @@
   --color-border: oklch(89% 0.008 255);
   --color-border-strong: oklch(62% 0.02 255);
   --color-overlay: rgb(15 23 42 / 58%);
+  /* Realce neutro sobre fondos de color variable (p. ej. dentro de un aviso). */
+  --color-hover-veil: rgb(128 128 128 / 18%);
 
   /* Color — acento (acción primaria y foco) */
   --color-accent: oklch(47% 0.18 265);
@@ -90,6 +92,7 @@
   --shadow-sm: 0 1px 3px rgb(15 23 42 / 8%), 0 1px 2px rgb(15 23 42 / 4%);
   --shadow-md: 0 4px 12px rgb(15 23 42 / 10%);
   --shadow-overlay: 0 12px 32px rgb(15 23 42 / 22%);
+  --shadow-bottom-nav: 0 -4px 16px rgb(15 23 42 / 8%);
 
   /* Layout y capas */
   --sidebar-width: 16rem;
@@ -112,47 +115,62 @@
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 }
 
-@media (prefers-color-scheme: dark) {
+/* Con puntero táctil, los controles compactos también alcanzan 44 px. */
+@media (pointer: coarse) {
   :root {
-    --color-bg: oklch(16.5% 0.012 260);
-    --color-bg-subtle: oklch(19.5% 0.014 260);
-    --color-surface: oklch(21.5% 0.015 260);
-    --color-surface-raised: oklch(24.5% 0.017 260);
-    --color-surface-muted: oklch(26% 0.018 260);
-    --color-text: oklch(96% 0.005 250);
-    --color-text-muted: oklch(74% 0.015 255);
-    --color-text-subtle: oklch(66% 0.015 255);
-    --color-border: oklch(34% 0.02 260);
-    --color-border-strong: oklch(56% 0.02 260);
-    --color-overlay: rgb(2 6 23 / 72%);
-
-    --color-accent: oklch(74% 0.13 265);
-    --color-accent-hover: oklch(80% 0.12 265);
-    --color-on-accent: oklch(17% 0.03 265);
-    --color-accent-soft: oklch(29% 0.06 265);
-    --color-on-accent-soft: oklch(91% 0.04 265);
-    --color-focus: oklch(80% 0.12 265);
-
-    --color-danger: oklch(66% 0.19 25);
-    --color-danger-hover: oklch(72% 0.18 25);
-    --color-on-danger: oklch(17% 0.03 25);
-    --color-danger-text: oklch(79% 0.13 25);
-    --color-danger-soft: oklch(27% 0.05 25);
-    --color-success: oklch(72% 0.12 155);
-    --color-success-soft: oklch(26% 0.04 155);
-    --color-on-success-soft: oklch(88% 0.05 155);
-    --color-mark-bg: oklch(80% 0.14 95);
-    --color-favorite: oklch(82% 0.15 85);
-    --color-added: oklch(78% 0.12 155);
-    --color-added-soft: oklch(25% 0.045 155);
-    --color-removed: oklch(78% 0.14 25);
-    --color-removed-soft: oklch(27% 0.05 25);
-
-    --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 45%);
-    --shadow-md: 0 4px 12px rgb(0 0 0 / 45%);
-    --shadow-overlay: 0 12px 32px rgb(0 0 0 / 65%);
+    --control-height-sm: 2.75rem;
   }
+}
+
+/*
+ * Tema. `stores/theme.svelte.ts` resuelve la preferencia (Sistema, Claro u
+ * Oscuro) y publica el resultado en `data-theme`: hay un solo bloque de colores.
+ */
+:root[data-theme='light'] {
+  color-scheme: light;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  --color-bg: oklch(16.5% 0.012 260);
+  --color-bg-subtle: oklch(19.5% 0.014 260);
+  --color-surface: oklch(21.5% 0.015 260);
+  --color-surface-raised: oklch(24.5% 0.017 260);
+  --color-surface-muted: oklch(26% 0.018 260);
+  --color-text: oklch(96% 0.005 250);
+  --color-text-muted: oklch(74% 0.015 255);
+  --color-text-subtle: oklch(66% 0.015 255);
+  --color-border: oklch(34% 0.02 260);
+  --color-border-strong: oklch(56% 0.02 260);
+  --color-overlay: rgb(2 6 23 / 72%);
+
+  --color-accent: oklch(74% 0.13 265);
+  --color-accent-hover: oklch(80% 0.12 265);
+  --color-on-accent: oklch(17% 0.03 265);
+  --color-accent-soft: oklch(29% 0.06 265);
+  --color-on-accent-soft: oklch(91% 0.04 265);
+  --color-focus: oklch(80% 0.12 265);
+
+  --color-danger: oklch(66% 0.19 25);
+  --color-danger-hover: oklch(72% 0.18 25);
+  --color-on-danger: oklch(17% 0.03 25);
+  --color-danger-text: oklch(79% 0.13 25);
+  --color-danger-soft: oklch(27% 0.05 25);
+  --color-success: oklch(72% 0.12 155);
+  --color-success-soft: oklch(26% 0.04 155);
+  --color-on-success-soft: oklch(88% 0.05 155);
+  --color-mark-bg: oklch(80% 0.14 95);
+  --color-favorite: oklch(82% 0.15 85);
+  --color-added: oklch(78% 0.12 155);
+  --color-added-soft: oklch(25% 0.045 155);
+  --color-removed: oklch(78% 0.14 25);
+  --color-removed-soft: oklch(27% 0.05 25);
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 35%);
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 45%);
+  --shadow-md: 0 4px 12px rgb(0 0 0 / 45%);
+  --shadow-overlay: 0 12px 32px rgb(0 0 0 / 65%);
 }
 
 *,
@@ -164,6 +182,15 @@
 html {
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
+  /* Nada que reciba foco o ancla debe quedar bajo las barras fijas (2.4.11). */
+  scroll-padding-top: calc(var(--topbar-height) + var(--safe-top) + var(--space-4));
+  scroll-padding-bottom: var(--space-4);
+}
+
+@media (max-width: 63.99rem) {
+  html {
+    scroll-padding-bottom: calc(var(--bottom-nav-height) + var(--safe-bottom) + var(--space-4));
+  }
 }
 
 body {
@@ -174,6 +201,11 @@ body {
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Antes de que cargue el script, el fondo del sistema evita un destello blanco. */
+:root:not([data-theme]) body {
+  background: Canvas;
 }
 
 h1,
@@ -212,7 +244,9 @@ mark {
 
 /* ---- Superficies -------------------------------------------------------- */
 
+/* `minmax(0, …)`: el ancho intrínseco de un campo no ensancha la página a 320 px. */
 .panel {
+  grid-template-columns: minmax(0, 1fr);
   padding: var(--space-5);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
@@ -261,7 +295,96 @@ mark {
   line-height: 1.4;
 }
 
+/* Encabezado de sección: antetítulo + título, con acción o insignia opcional. */
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.section-head h2 {
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-xl);
+}
+
+/* Encabezados que reciben foco por programa al navegar. */
+:is(h2, h3)[tabindex='-1']:focus-visible {
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Metadatos en línea, con separador visual que no leen los lectores. */
+.meta-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  font-size: var(--text-xs);
+}
+
+/* Detrás de cada dato: al partirse la línea, ninguna empieza por el separador. */
+.meta-list > :not(:last-child)::after {
+  content: '·';
+  content: '·' / '';
+  margin-inline-start: var(--space-3);
+}
+
+/* ---- Diálogos modales --------------------------------------------------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-overlay);
+  display: grid;
+  place-items: center;
+  padding: var(--space-4);
+  background: var(--color-overlay);
+}
+
+/* `--modal-width` lo fija cada diálogo. */
+.modal-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-3);
+  width: min(100%, var(--modal-width, 34rem));
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-5);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-overlay);
+}
+
+.modal-dialog:focus {
+  outline: none;
+}
+
 /* ---- Campos de formulario ---------------------------------------------- */
+
+/* Dos campos en paralelo: el segundo, más ancho, para el contenido largo. */
+.field-row {
+  display: grid;
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (min-width: 40rem) {
+  .field-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  }
+}
 
 .field {
   display: grid;
@@ -389,8 +512,24 @@ textarea.control {
   background: var(--color-danger-hover);
 }
 
+/* Acción delicada pero reversible: avisa sin competir con la primaria. */
+.btn-danger-quiet {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface);
+  color: var(--color-danger-text);
+}
+
+.btn-danger-quiet:hover:not(:disabled) {
+  border-color: var(--color-danger-text);
+  background: var(--color-danger-soft);
+}
+
 .btn:disabled {
   opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.btn[aria-busy='true'] {
   cursor: progress;
 }
 
@@ -430,6 +569,10 @@ textarea.control {
 }
 
 .link-btn {
+  /* Área pulsable ampliada sin alterar la línea en la que se apoya. */
+  --link-target: 1.5rem;
+  min-height: var(--link-target);
+  margin-block: calc((1.125rem - var(--link-target)) / 2);
   padding: 0;
   border: none;
   background: transparent;
@@ -439,6 +582,12 @@ textarea.control {
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .link-btn {
+    --link-target: 2.75rem;
+  }
 }
 
 /* Chip: botón compacto de selección (sugerencias, filtros, búsquedas). */

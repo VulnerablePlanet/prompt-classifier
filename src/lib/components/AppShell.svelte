@@ -3,32 +3,51 @@
   import { getLocale, LOCALES, setLocale, t, type Locale } from '$lib/i18n';
   import Icon from './Icon.svelte';
 
-  type ScreenId = 'library' | 'editor' | 'settings';
+  type ScreenId = 'library' | 'editor' | 'community' | 'profile' | 'settings';
 
   let {
     activeScreen = 'library',
+    inert = false,
+    community = false,
+    connected = false,
     onNavigate,
     onNewPrompt,
     children,
   }: {
     activeScreen?: ScreenId;
+    /** Hay un diálogo modal abierto: nada del fondo recibe foco ni clics. */
+    inert?: boolean;
+    /** Muestra Comunidad y Perfil (solo en la build con ese modo). */
+    community?: boolean;
+    /** Con la comunidad conectada, "sin nube" dejaría de ser cierto. */
+    connected?: boolean;
     onNavigate: (screen: ScreenId) => void;
     onNewPrompt: () => void;
     children: Snippet;
   } = $props();
 
-  const NAV_ITEMS: readonly {
+  const ALL_NAV_ITEMS: readonly {
     id: ScreenId;
     labelKey: string;
-    icon: 'library' | 'plus' | 'settings';
+    icon: 'library' | 'plus' | 'users' | 'user' | 'settings';
+    community?: true;
   }[] = [
     { id: 'library', labelKey: 'ui.nav_library', icon: 'library' },
     { id: 'editor', labelKey: 'ui.nav_new', icon: 'plus' },
+    { id: 'community', labelKey: 'ui.nav_community', icon: 'users', community: true },
+    { id: 'profile', labelKey: 'ui.nav_profile', icon: 'user', community: true },
     { id: 'settings', labelKey: 'ui.nav_settings', icon: 'settings' },
   ];
+  let navItems = $derived(ALL_NAV_ITEMS.filter((item) => community || !item.community));
+
+  let main = $state<HTMLElement>();
 </script>
 
-<div class="shell">
+<div class="shell" {inert}>
+  <button type="button" class="btn btn-primary skip-link" onclick={() => main?.focus()}>
+    {t('ui.skip_to_content')}
+  </button>
+
   <header class="topbar">
     <div class="brand">
       <span class="brand-mark" aria-hidden="true">
@@ -43,7 +62,7 @@
     <div class="topbar-actions">
       <span class="privacy-pill">
         <Icon name="lock" size={13} />
-        <span>{t('ui.privacy_badge')}</span>
+        <span>{t(connected ? 'ui.privacy_badge_connected' : 'ui.privacy_badge')}</span>
       </span>
       <div class="language">
         <label class="visually-hidden" for="app-language">{t('ui.language_label')}</label>
@@ -61,10 +80,10 @@
     </div>
   </header>
 
-  <nav class="app-nav" aria-label={t('ui.nav_label')}>
+  <nav class="app-nav" class:dense={community} aria-label={t('ui.nav_label')}>
     <p class="eyebrow nav-heading">{t('ui.nav_label')}</p>
-    <div class="nav-items">
-      {#each NAV_ITEMS as item (item.id)}
+    <div class="nav-items" style:--nav-count={navItems.length}>
+      {#each navItems as item (item.id)}
         <button
           type="button"
           class="nav-item"
@@ -79,19 +98,22 @@
     </div>
     <div class="nav-foot">
       <span class="nav-foot-icon" aria-hidden="true"><Icon name="lock" size={16} /></span>
-      <p>{t('ui.local_mode_note')}</p>
+      <p>{t(connected ? 'ui.connected_mode_note' : 'ui.local_mode_note')}</p>
     </div>
   </nav>
 
-  <main class="main-content" id="main-content">
+  <main class="main-content" id="main-content" tabindex="-1" bind:this={main}>
     <div class="content-column">
       {@render children()}
     </div>
   </main>
 
-  <button type="button" class="fab" aria-label={t('ui.nav_new_prompt')} onclick={onNewPrompt}>
-    <Icon name="plus" size={24} />
-  </button>
+  {#if activeScreen === 'library' || activeScreen === 'settings'}
+    <!-- En el propio editor no lleva a ningún sitio y taparía el formulario. -->
+    <button type="button" class="fab" aria-label={t('ui.nav_new_prompt')} onclick={onNewPrompt}>
+      <Icon name="plus" size={24} />
+    </button>
+  {/if}
 </div>
 
 <style>
@@ -100,6 +122,18 @@
     grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
     grid-template-rows: var(--topbar-height) minmax(0, 1fr);
     min-height: 100dvh;
+  }
+
+  /* Visible solo al recibir el foco del teclado. */
+  .skip-link {
+    position: fixed;
+    top: calc(var(--space-2) + var(--safe-top));
+    left: calc(var(--space-3) + var(--safe-left));
+    z-index: var(--z-overlay);
+  }
+
+  .skip-link:not(:focus) {
+    transform: translateY(-200%);
   }
 
   .topbar {
@@ -265,6 +299,10 @@
 
   /* ---- Contenido -------------------------------------------------------- */
 
+  .main-content:focus {
+    outline: none;
+  }
+
   .main-content {
     grid-column: 2;
     grid-row: 2;
@@ -278,6 +316,7 @@
     width: min(100%, var(--content-width));
     margin-inline: auto;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-6);
   }
 
@@ -323,7 +362,7 @@
       border-right: none;
       border-top: 1px solid var(--color-border);
       background: var(--color-surface);
-      box-shadow: 0 -4px 16px rgb(15 23 42 / 8%);
+      box-shadow: var(--shadow-bottom-nav);
       z-index: var(--z-bottom-nav);
     }
 
@@ -334,7 +373,7 @@
 
     .nav-items {
       flex: 1;
-      grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-columns: repeat(var(--nav-count), minmax(0, 1fr));
       align-items: center;
       gap: var(--space-1);
     }
@@ -348,6 +387,21 @@
       border-radius: var(--radius-md);
       font-size: var(--text-xs);
       text-align: center;
+    }
+
+    /* Cinco destinos: a 320 px el ancho se reparte según la etiqueta. */
+    .dense {
+      padding-left: calc(var(--space-1) + var(--safe-left));
+      padding-right: calc(var(--space-1) + var(--safe-right));
+    }
+
+    .dense .nav-items {
+      grid-template-columns: repeat(var(--nav-count), auto);
+      gap: 0;
+    }
+
+    .dense .nav-item {
+      padding: 0;
     }
 
     .main-content {

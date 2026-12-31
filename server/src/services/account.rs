@@ -9,6 +9,7 @@ use crate::auth_extractor::AuthUser;
 use crate::error::{ApiError, ApiResult};
 use crate::services::audit::record_audit;
 use crate::services::auth::{SessionDto, UserDto};
+use crate::services::community_marks::release_stars;
 use crate::state::AppState;
 use crate::time_utils::{format_ts, now_utc};
 
@@ -142,9 +143,33 @@ async fn sync_table_export(
     Ok(items)
 }
 
+/// Marcas propias (guardados o estrellas): solo el id y la fecha, porque el
+/// contenido es de otra persona.
+async fn marks_export(
+    pool: &PgPool,
+    table: &'static str,
+    user_id: &str,
+) -> Result<Vec<Value>, sqlx::Error> {
+    let sql = format!(
+        "SELECT community_prompt_id, created_at FROM {table}
+         WHERE user_id = $1 ORDER BY created_at ASC"
+    );
+    let rows = sqlx::query(&sql).bind(user_id).fetch_all(pool).await?;
+    rows.iter()
+        .map(|row| {
+            let created_at: OffsetDateTime = row.try_get("created_at")?;
+            Ok(json!({
+                "communityPromptId": row.try_get::<String, _>("community_prompt_id")?,
+                "createdAt": format_ts(created_at),
+            }))
+        })
+        .collect()
+}
+
 /// Exporta en JSON los datos de la cuenta (acceso GDPR).
 ///
-/// Incluye perfil, datos sincronizados y contenido comunitario propio. No
+/// Incluye perfil, datos sincronizados, contenido comunitario propio y las
+/// marcas (guardados y estrellas). No
 /// incluye hashes de contraseña, tokens ni secretos.
 ///
 /// # Errors
@@ -159,7 +184,7 @@ pub async fn export_account(state: &AppState, auth: &AuthUser) -> ApiResult<Valu
 
     let prompt_rows = sqlx::query(
         "SELECT cp.id, cp.local_sync_id, cp.source_version_number, cp.title, cp.body,
-                cp.excerpt, cp.category, cp.license, cp.status, cp.copy_count,
+                cp.excerpt, cp.category, cp.license, cp.status, cp.copy_count, cp.star_count,
                 cp.published_at, cp.updated_at, cp.removed_at,
                 COALESCE(array_agg(t.tag ORDER BY t.tag) FILTER (WHERE t.tag IS NOT NULL), '{}') AS tags
          FROM community_prompts cp
@@ -189,6 +214,7 @@ pub async fn export_account(state: &AppState, auth: &AuthUser) -> ApiResult<Valu
             "license": row.try_get::<String, _>("license")?,
             "status": row.try_get::<String, _>("status")?,
             "copyCount": row.try_get::<i32, _>("copy_count")?,
+            "starCount": row.try_get::<i32, _>("star_count")?,
             "publishedAt": format_ts(published_at),
             "updatedAt": format_ts(updated_at),
             "removedAt": removed_at.map(format_ts),
@@ -220,6 +246,9 @@ pub async fn export_account(state: &AppState, auth: &AuthUser) -> ApiResult<Valu
         }));
     }
 
+    let saved = marks_export(&state.pool, "community_saves", &auth.user_id).await?;
+    let starred = marks_export(&state.pool, "community_stars", &auth.user_id).await?;
+
     Ok(json!({
         "exportedAt": format_ts(now_utc()),
         "user": user,
@@ -233,6 +262,8 @@ pub async fn export_account(state: &AppState, auth: &AuthUser) -> ApiResult<Valu
         "community": {
             "prompts": community_prompts,
             "reports": reports,
+            "saved": saved,
+            "starred": starred,
         },
     }))
 }
@@ -247,6 +278,7 @@ pub async fn export_account(state: &AppState, auth: &AuthUser) -> ApiResult<Valu
 /// [`ApiError`] si la transacción falla.
 pub async fn delete_account(state: &AppState, auth: &AuthUser) -> ApiResult<()> {
     let mut tx = state.pool.begin().await?;
+    release_stars(&mut tx, &auth.user_id).await?;
     let anonymized = sqlx::query(
         "UPDATE community_prompts
          SET author_id = NULL, author_name = 'Cuenta eliminada'

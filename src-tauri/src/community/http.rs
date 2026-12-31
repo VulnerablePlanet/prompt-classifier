@@ -30,6 +30,7 @@ const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub enum HttpMethod {
     Get,
     Post,
+    Put,
     Patch,
     Delete,
 }
@@ -40,6 +41,7 @@ impl HttpMethod {
         match self {
             Self::Get => "GET",
             Self::Post => "POST",
+            Self::Put => "PUT",
             Self::Patch => "PATCH",
             Self::Delete => "DELETE",
         }
@@ -477,6 +479,24 @@ impl ApiClient {
         Self::parse_json(&bytes)
     }
 
+    /// `GET` público que envía la sesión si la hay, para recibir también las
+    /// marcas de la cuenta. Donde el almacén seguro no existe (p. ej. Android)
+    /// se consulta como visita anónima: explorar no exige cuenta.
+    ///
+    /// # Errors
+    /// [`AppError`] mapeado del estado HTTP, de red o de parseo.
+    pub async fn get_optional_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        fallback_not_found: &'static str,
+    ) -> Result<T, AppError> {
+        if matches!(self.tokens.load().await, Ok(Some(_))) {
+            self.get_authed_json(path, fallback_not_found).await
+        } else {
+            self.get_public_json(path, fallback_not_found).await
+        }
+    }
+
     // ── Operaciones sin sesión ────────────────────────────────────────────
 
     /// `POST` público que no devuelve cuerpo (202/204).
@@ -575,6 +595,27 @@ impl ApiClient {
         self.send_authed_raw(HttpMethod::Post, path, Some(body), fallback_not_found)
             .await?;
         Ok(())
+    }
+
+    /// `PUT` (activar) o `DELETE` (desactivar) autenticado que devuelve JSON.
+    ///
+    /// # Errors
+    /// [`AppError`] mapeado del estado HTTP, de red o de parseo.
+    pub async fn toggle_authed_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        active: bool,
+        fallback_not_found: &'static str,
+    ) -> Result<T, AppError> {
+        let method = if active {
+            HttpMethod::Put
+        } else {
+            HttpMethod::Delete
+        };
+        let bytes = self
+            .send_authed_raw(method, path, None, fallback_not_found)
+            .await?;
+        Self::parse_json(&bytes)
     }
 
     /// `PATCH` autenticado con cuerpo JSON que devuelve JSON.

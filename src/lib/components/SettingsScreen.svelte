@@ -3,13 +3,21 @@
   import type { VaultExportDto } from '$lib/api/bindings';
   import type { createUpdateStore } from '$lib/stores/update.svelte';
   import { formatDate, t } from '$lib/i18n';
-  import { FEATURE_FLAGS } from '$lib/config/features';
+  import { COMMUNITY_BUILD } from '$lib/config/features';
+  import { hasCommunityConsent, setCommunityConsent } from '$lib/stores/community-consent.svelte';
+  import {
+    getThemePreference,
+    setThemePreference,
+    THEME_PREFERENCES,
+    type ThemePreference,
+  } from '$lib/stores/theme.svelte';
   import Icon from './Icon.svelte';
 
   let {
     updates,
     onToast,
     onDataChanged,
+    onCommunityDisconnect,
   }: {
     updates: ReturnType<typeof createUpdateStore>;
     onToast: (payload: {
@@ -18,6 +26,8 @@
       params?: Record<string, string | number>;
     }) => void;
     onDataChanged: () => Promise<void>;
+    /** Cierra la sesión de Comunidad al retirar el consentimiento. */
+    onCommunityDisconnect?: () => void;
   } = $props();
 
   let pasteBackupJson = $state('');
@@ -119,10 +129,33 @@
 </script>
 
 <section id="ajustes" class="settings-screen" aria-labelledby="settings-heading">
-  <header class="settings-head">
-    <p class="eyebrow">{t('ui.nav_settings')}</p>
-    <h2 id="settings-heading" tabindex="-1">{t('ui.nav_settings')}</h2>
+  <header class="section-head">
+    <div>
+      <p class="eyebrow">{t('ui.nav_settings')}</p>
+      <h2 id="settings-heading" tabindex="-1">{t('ui.settings_heading')}</h2>
+    </div>
   </header>
+
+  <section class="panel appearance-panel" aria-labelledby="appearance-heading">
+    <header class="panel-head">
+      <h3 id="appearance-heading">{t('ui.appearance_heading')}</h3>
+    </header>
+    <div class="field theme-field">
+      <label class="field-label" for="app-theme">{t('ui.theme_label')}</label>
+      <select
+        id="app-theme"
+        class="control"
+        aria-describedby="app-theme-hint"
+        value={getThemePreference()}
+        onchange={(event) => setThemePreference(event.currentTarget.value as ThemePreference)}
+      >
+        {#each THEME_PREFERENCES as option (option)}
+          <option value={option}>{t(`ui.theme_${option}`)}</option>
+        {/each}
+      </select>
+      <p id="app-theme-hint" class="field-hint">{t('ui.theme_hint')}</p>
+    </div>
+  </section>
 
   <section class="panel vault-panel" aria-labelledby="vault-heading">
     <header class="panel-head">
@@ -181,7 +214,9 @@
   </section>
 
   <section class="panel updates-panel" aria-labelledby="updates-heading">
-    <h3 id="updates-heading" tabindex="-1">{t('ui.updates_heading')}</h3>
+    <header class="panel-head">
+      <h3 id="updates-heading" tabindex="-1">{t('ui.updates_heading')}</h3>
+    </header>
     {#if updates.supported}
       <p class="field-hint">{t('ui.updates_description')}</p>
       <label class="checkbox-row">
@@ -307,11 +342,27 @@
   <section class="panel community-panel" aria-labelledby="community-heading">
     <header class="panel-head">
       <h3 id="community-heading">{t('ui.community_heading')}</h3>
-      <span class="badge">{t('ui.coming_soon')}</span>
+      {#if !COMMUNITY_BUILD}
+        <span class="badge">{t('ui.coming_soon')}</span>
+      {/if}
     </header>
-    <p class="field-hint">{t('ui.community_coming_soon')}</p>
-    {#if FEATURE_FLAGS.communityMode}
-      <!-- El formulario de cuenta llega con el backend de la Fase 3. -->
+    {#if COMMUNITY_BUILD}
+      <label class="checkbox-row">
+        <input
+          type="checkbox"
+          aria-describedby="community-consent-hint"
+          checked={hasCommunityConsent()}
+          onchange={(event) => {
+            const granted = event.currentTarget.checked;
+            setCommunityConsent(granted);
+            if (!granted) onCommunityDisconnect?.();
+          }}
+        />
+        <span>{t('ui.consent_toggle')}</span>
+      </label>
+      <p id="community-consent-hint" class="field-hint">{t('ui.consent_toggle_hint')}</p>
+    {:else}
+      <p class="field-hint">{t('ui.community_coming_soon')}</p>
     {/if}
   </section>
 </section>
@@ -319,19 +370,11 @@
 <style>
   .settings-screen {
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
   }
 
-  .settings-head h2 {
-    margin: var(--space-1) 0 0;
-    font-size: var(--text-xl);
-  }
-
-  .settings-head h2:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
-  }
-
+  .appearance-panel,
   .vault-panel,
   .updates-panel,
   .community-panel {
@@ -347,26 +390,19 @@
     gap: var(--space-2);
   }
 
+  /* Una insignia larga se parte en vez de salirse del panel a 320 px. */
+  .panel-head .badge {
+    border-radius: var(--radius-lg);
+    white-space: normal;
+  }
+
   .panel-head h3 {
     margin: 0;
     font-size: var(--text-lg);
   }
 
-  .updates-panel h3:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
-  }
-
-  .field-row {
-    display: grid;
-    gap: var(--space-4);
-    align-items: start;
-  }
-
-  @media (min-width: 40rem) {
-    .field-row {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    }
+  .theme-field .control {
+    max-width: 20rem;
   }
 
   .paste-row {
@@ -374,11 +410,10 @@
     gap: var(--space-2);
   }
 
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
+  @media (max-width: 39.99rem) {
+    .paste-row {
+      flex-direction: column;
+    }
   }
 
   .update-status {

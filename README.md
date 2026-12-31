@@ -72,8 +72,18 @@ pnpm check                   # typecheck del frontend
 pnpm lint                    # ESLint + Prettier + clippy
 pnpm test                    # tests de Rust y frontend
 pnpm run gen:bindings        # regenera src/lib/api/bindings.ts
-pnpm run test:bindings       # verifica que bindings.ts está sincronizado
+pnpm run test:bindings       # verifica que los bindings están sincronizados
 ```
+
+### Modo Comunidad (en desarrollo, apagado en las versiones publicadas)
+
+Con el servidor de [`server/`](server/README.md) en marcha, esta orden abre la app con Comunidad y Perfil:
+
+```bash
+pnpm dev:community
+```
+
+La app busca el servidor en `http://127.0.0.1:8080`; la variable `PROMPTVAULT_API_BASE_URL` lo cambia.
 
 ## Actualizaciones in-app (escritorio)
 

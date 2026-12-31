@@ -10,6 +10,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "tauri": "tauri",
+    "dev:community": "tauri dev --features community --config src-tauri/tauri.community.conf.json",
+    "build:community": "tauri build --features community --config src-tauri/tauri.community.conf.json",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "format": "prettier --write . && cd src-tauri && cargo fmt",
     "lint": "pnpm run lint:fe && pnpm run lint:rs",
@@ -19,8 +21,8 @@
     "test:fe": "vitest run",
     "test:rs": "cd src-tauri && cargo test",
     "gen:bindings": "node scripts/gen-bindings.mjs",
-    "gen:bindings:community": "node scripts/gen-bindings.mjs --out src/lib/api/bindings.community.ts --features community",
-    "test:bindings": "pnpm run gen:bindings && git diff --exit-code src/lib/api/bindings.ts || (echo 'bindings.ts desactualizado: ejecuta pnpm run gen:bindings' && exit 1)"
+    "gen:bindings:community": "node scripts/gen-bindings.mjs --features community",
+    "test:bindings": "pnpm run gen:bindings && pnpm run gen:bindings:community && git diff --exit-code src/lib/api/bindings.ts src/lib/api/bindings.community.ts || (echo 'bindings desactualizados: ejecuta pnpm run gen:bindings y gen:bindings:community' && exit 1)"
   },
   "lint-staged": {
     "*.{ts,svelte,js,json}": [

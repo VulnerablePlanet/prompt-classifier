@@ -720,7 +720,7 @@ pub async fn forgot_password(state: &AppState, raw_email: &str) -> ApiResult<()>
     Ok(())
 }
 
-/// Restablece la contraseña y revoca todas las sesiones del usuario.
+/// Restablece la contraseña, verifica el correo y revoca todas las sesiones.
 ///
 /// # Errors
 /// [`ApiError`] de validación o token inválido/expirado.
@@ -758,12 +758,19 @@ pub async fn reset_password(state: &AppState, token: &str, password: &str) -> Ap
         .bind(now)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("UPDATE users SET password_hash = $2, updated_at = $3 WHERE id = $1")
-        .bind(&user_id)
-        .bind(&password_hash)
-        .bind(now)
-        .execute(&mut *tx)
-        .await?;
+    // El enlace llegó al correo de la cuenta: usarlo también lo verifica. Es la
+    // salida de quien perdió el código inicial, que no se puede volver a pedir.
+    sqlx::query(
+        "UPDATE users
+         SET password_hash = $2, updated_at = $3,
+             email_verified_at = COALESCE(email_verified_at, $3)
+         WHERE id = $1",
+    )
+    .bind(&user_id)
+    .bind(&password_hash)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "UPDATE auth_sessions SET revoked_at = $2
          WHERE user_id = $1 AND revoked_at IS NULL",

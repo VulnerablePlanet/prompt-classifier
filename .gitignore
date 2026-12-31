@@ -36,6 +36,3 @@ coverage/
 
 # Outbox de correo de desarrollo del servidor
 server-outbox/
-
-# Bindings del modo Comunidad (artefacto de verificación; la UI aún no los usa)
-src/lib/api/bindings.community.ts

@@ -102,3 +102,26 @@ impl FromRequestParts<AppState> for VerifiedUser {
         Ok(Self(user))
     }
 }
+
+/// Sesión opcional para rutas públicas que se personalizan si hay cuenta.
+///
+/// Sin cabecera `Authorization` la petición es anónima. Con una sesión inválida
+/// responde 401, para que el cliente la renueve en vez de creer que no hay marcas.
+#[derive(Debug, Clone)]
+pub struct OptionalUser(pub Option<AuthUser>);
+
+impl FromRequestParts<AppState> for OptionalUser {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if !parts.headers.contains_key(AUTHORIZATION) {
+            return Ok(Self(None));
+        }
+        AuthUser::from_request_parts(parts, state)
+            .await
+            .map(|user| Self(Some(user)))
+    }
+}

@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { api } from '$lib/api/client';
   import type { AppError } from '$lib/api/bindings';
   import type { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
+  import { MAX_TAGS_PER_PROMPT, parseTags, promptFieldForError } from '$lib/domain/prompt-form';
   import { t } from '$lib/i18n';
   import Icon from './Icon.svelte';
 
@@ -23,7 +25,6 @@
     resetToken?: number;
   } = $props();
 
-  const MAX_TAGS_PER_PROMPT = 32;
   const MAX_SUGGESTIONS = 15;
 
   let title = $state('');
@@ -37,7 +38,9 @@
   let tagsError = $state<string | null>(null);
   let categoryError = $state<string | null>(null);
 
+  let titleInput = $state<HTMLInputElement>();
   let bodyInput = $state<HTMLTextAreaElement>();
+  let categoryInput = $state<HTMLSelectElement>();
   let tagsInput = $state<HTMLInputElement>();
 
   let showNewCategory = $state(false);
@@ -45,13 +48,9 @@
   let newCategoryParentId = $state<string | null>(null);
   let newCategoryError = $state<string | null>(null);
   let creatingCategory = $state(false);
+  let newCategoryInput = $state<HTMLInputElement>();
 
-  let tagList = $derived(
-    tags
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter((tag) => tag.length > 0),
-  );
+  let tagList = $derived(parseTags(tags));
   let suggestions = $derived(taxonomy.tagNames.slice(0, MAX_SUGGESTIONS));
   let isDirty = $derived(
     title.trim().length > 0 || body.trim().length > 0 || tags.trim().length > 0,
@@ -95,18 +94,34 @@
 
   function showError(error: AppError): void {
     const key = error.code;
-    if (error.field === 'title') {
-      titleError = key;
-    } else if (error.field === 'body') {
-      bodyError = key;
-      bodyInput?.focus();
-    } else if (error.field === 'tags') {
-      tagsError = key;
-      tagsInput?.focus();
-    } else if (error.code.startsWith('category.')) {
-      categoryError = key;
-    } else {
-      onToast({ kind: 'error', key });
+    switch (promptFieldForError(error)) {
+      case 'title':
+        titleError = key;
+        titleInput?.focus();
+        break;
+      case 'body':
+        bodyError = key;
+        bodyInput?.focus();
+        break;
+      case 'tags':
+        tagsError = key;
+        tagsInput?.focus();
+        break;
+      case 'category':
+        categoryError = key;
+        categoryInput?.focus();
+        break;
+      case null:
+        onToast({ kind: 'error', key });
+    }
+  }
+
+  async function toggleNewCategory(): Promise<void> {
+    showNewCategory = !showNewCategory;
+    newCategoryError = null;
+    if (showNewCategory) {
+      await tick();
+      newCategoryInput?.focus();
     }
   }
 
@@ -155,6 +170,7 @@
     newCategoryError = null;
     if (!newCategoryName.trim()) {
       newCategoryError = 'category.name.empty';
+      newCategoryInput?.focus();
       return;
     }
 
@@ -167,6 +183,7 @@
 
     if (!res.ok) {
       newCategoryError = res.error.code;
+      newCategoryInput?.focus();
       return;
     }
 
@@ -176,6 +193,8 @@
     categoryId = res.value.id;
     onToast({ kind: 'ok', key: 'ui.category_created' });
     await taxonomy.reload();
+    // El formulario se cerró: el foco vuelve al selector que ya la tiene elegida.
+    categoryInput?.focus();
   }
 
   function submit(event: SubmitEvent): void {
@@ -213,11 +232,13 @@
           type="text"
           placeholder={t('ui.title_placeholder')}
           aria-invalid={titleError !== null}
+          aria-describedby={titleError ? 'prompt-title-error' : undefined}
+          bind:this={titleInput}
           bind:value={title}
           oninput={() => (titleError = null)}
         />
         {#if titleError}
-          <p class="field-error">{t(titleError)}</p>
+          <p id="prompt-title-error" class="field-error">{t(titleError)}</p>
         {/if}
       </div>
 
@@ -250,10 +271,8 @@
             <button
               type="button"
               class="link-btn"
-              onclick={() => {
-                showNewCategory = !showNewCategory;
-                newCategoryError = null;
-              }}
+              aria-expanded={showNewCategory}
+              onclick={() => void toggleNewCategory()}
             >
               {t('ui.new_category_toggle')}
             </button>
@@ -263,6 +282,7 @@
             class="control"
             aria-invalid={categoryError !== null}
             aria-describedby={categoryError ? 'prompt-category-error' : undefined}
+            bind:this={categoryInput}
             bind:value={categoryId}
             onchange={() => (categoryError = null)}
           >
@@ -296,6 +316,60 @@
         </div>
       </div>
 
+      {#if showNewCategory}
+        <div class="inline-category" role="group" aria-label={t('ui.new_category_group')}>
+          <div class="field-row">
+            <div class="field">
+              <label class="field-label" for="new-cat-parent">{t('ui.category_parent_label')}</label
+              >
+              <select
+                id="new-cat-parent"
+                class="control"
+                form="new-category-form"
+                bind:value={newCategoryParentId}
+              >
+                <option value={null}>{t('ui.category_none')}</option>
+                {#each taxonomy.categories as category (category.id)}
+                  <option value={category.id}
+                    >{taxonomy.labels[category.id] ?? category.name}</option
+                  >
+                {/each}
+              </select>
+            </div>
+            <div class="field">
+              <label class="field-label" for="new-cat-name">{t('ui.category_name_label')}</label>
+              <input
+                id="new-cat-name"
+                class="control"
+                type="text"
+                autocomplete="off"
+                form="new-category-form"
+                placeholder={t('ui.category_name_placeholder')}
+                aria-invalid={newCategoryError !== null}
+                aria-describedby={newCategoryError ? 'new-cat-error' : undefined}
+                bind:this={newCategoryInput}
+                bind:value={newCategoryName}
+                oninput={() => (newCategoryError = null)}
+              />
+              {#if newCategoryError}
+                <p id="new-cat-error" class="field-error">{t(newCategoryError)}</p>
+              {/if}
+            </div>
+          </div>
+          <div class="actions">
+            <button
+              type="submit"
+              class="btn btn-secondary"
+              form="new-category-form"
+              disabled={creatingCategory}
+              aria-busy={creatingCategory}
+            >
+              {t('ui.category_create_btn')}
+            </button>
+          </div>
+        </div>
+      {/if}
+
       {#if suggestions.length > 0}
         <div class="suggestions" role="group" aria-labelledby="suggestions-label">
           <span id="suggestions-label" class="suggestions-label">{t('ui.suggestions_label')}</span>
@@ -318,39 +392,16 @@
       </div>
     </form>
 
-    {#if showNewCategory}
-      <form class="inline-category" novalidate onsubmit={(event) => void createCategory(event)}>
-        <div class="field-row">
-          <div class="field">
-            <label class="field-label" for="new-cat-name">{t('ui.category_name_label')}</label>
-            <input
-              id="new-cat-name"
-              class="control"
-              type="text"
-              placeholder={t('ui.category_name_placeholder')}
-              bind:value={newCategoryName}
-            />
-          </div>
-          <div class="field">
-            <label class="field-label" for="new-cat-parent">{t('ui.category_parent_label')}</label>
-            <select id="new-cat-parent" class="control" bind:value={newCategoryParentId}>
-              <option value={null}>{t('ui.category_none')}</option>
-              {#each taxonomy.categories as category (category.id)}
-                <option value={category.id}>{taxonomy.labels[category.id] ?? category.name}</option>
-              {/each}
-            </select>
-          </div>
-        </div>
-        {#if newCategoryError}
-          <p class="field-error">{t(newCategoryError)}</p>
-        {/if}
-        <div class="actions">
-          <button type="submit" class="btn btn-secondary" disabled={creatingCategory}>
-            {t('ui.category_create_btn')}
-          </button>
-        </div>
-      </form>
-    {/if}
+    <!--
+      HTML no permite anidar formularios: los campos se muestran junto a la
+      categoría y se asocian a este con el atributo `form`.
+    -->
+    <form
+      id="new-category-form"
+      novalidate
+      hidden
+      onsubmit={(event) => void createCategory(event)}
+    ></form>
   </div>
 </section>
 
@@ -358,24 +409,6 @@
   .editor-panel {
     display: grid;
     gap: var(--space-4);
-  }
-
-  .section-head {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    justify-content: space-between;
-    gap: var(--space-3);
-  }
-
-  .section-head h2 {
-    margin: var(--space-1) 0 0;
-    font-size: var(--text-xl);
-  }
-
-  .section-head h2:focus-visible {
-    outline-offset: 4px;
-    border-radius: var(--radius-sm);
   }
 
   .editor-badge {
@@ -409,18 +442,6 @@
     gap: var(--space-2);
   }
 
-  .field-row {
-    display: grid;
-    gap: var(--space-4);
-    align-items: start;
-  }
-
-  @media (min-width: 40rem) {
-    .field-row {
-      grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
-    }
-  }
-
   .suggestions {
     display: flex;
     flex-wrap: wrap;
@@ -432,13 +453,6 @@
     margin-inline-end: var(--space-1);
     font-size: var(--text-sm);
     color: var(--color-text-muted);
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-3);
   }
 
   .shortcut-hint {

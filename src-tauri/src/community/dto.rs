@@ -74,6 +74,76 @@ pub struct ResetPasswordInput {
     pub password: String,
 }
 
+/// Relación de la cuenta con un prompt del catálogo.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityViewerDto {
+    pub saved: bool,
+    pub starred: bool,
+    pub is_author: bool,
+}
+
+/// Marca de un prompt: guardar es privado; la estrella suma a un contador público.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CommunityMark {
+    Save,
+    Star,
+}
+
+/// Entrada para poner o quitar una marca (idempotente).
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SetCommunityMarkInput {
+    pub id: String,
+    pub mark: CommunityMark,
+    pub active: bool,
+}
+
+/// Estado de las marcas tras una operación.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityMarksDto {
+    pub saved: bool,
+    pub starred: bool,
+    pub star_count: IdString,
+}
+
+/// Lista personal del perfil.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum CommunityCollection {
+    Published,
+    Saved,
+    Starred,
+}
+
+/// Página solicitada de una lista personal.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCollectionQuery {
+    pub collection: CommunityCollection,
+    pub cursor: Option<String>,
+}
+
+/// Elemento de una lista personal. `prompt` es `null` si ya no está disponible.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCollectionItemDto {
+    pub id: String,
+    pub added_at: String,
+    pub status: String,
+    pub prompt: Option<CommunityPromptSummaryDto>,
+}
+
+/// Página de una lista personal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCollectionPageDto {
+    pub items: Vec<CommunityCollectionItemDto>,
+    pub next_cursor: Option<String>,
+}
+
 /// Resumen de un prompt comunitario para listados.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -85,7 +155,10 @@ pub struct CommunityPromptSummaryDto {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: IdString,
+    pub star_count: IdString,
     pub published_at: String,
+    /// `null` sin sesión iniciada.
+    pub viewer: Option<CommunityViewerDto>,
 }
 
 /// Prompt comunitario completo.
@@ -99,7 +172,10 @@ pub struct CommunityPromptDto {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: IdString,
+    pub star_count: IdString,
     pub published_at: String,
+    /// `null` sin sesión iniciada.
+    pub viewer: Option<CommunityViewerDto>,
     pub body: String,
     pub category: Option<String>,
     pub status: String,
@@ -124,6 +200,14 @@ pub struct CommunityListQuery {
     pub sort: Option<String>,
     pub limit: Option<IdString>,
     pub cursor: Option<String>,
+}
+
+/// Entrada para publicar un prompt de la biblioteca por su id local.
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishLocalPromptInput {
+    pub prompt_id: IdString,
+    pub license: String,
 }
 
 /// Entrada para publicar un snapshot local en el catálogo.

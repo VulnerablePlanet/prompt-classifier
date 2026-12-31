@@ -11,7 +11,8 @@ use crate::dto::IdString;
 use crate::errors::{AppError, ErrorKind};
 
 use super::dto::{
-    CommunityPromptDto, CommunityPromptPageDto, CommunityPromptSummaryDto, ReportCreatedDto,
+    CommunityCollectionItemDto, CommunityCollectionPageDto, CommunityMarksDto, CommunityPromptDto,
+    CommunityPromptPageDto, CommunityPromptSummaryDto, CommunityViewerDto, ReportCreatedDto,
     SessionDto, UserDto,
 };
 
@@ -304,7 +305,11 @@ pub struct CommunityPromptSummaryResponse {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: i64,
+    #[serde(default)]
+    pub star_count: i64,
     pub published_at: String,
+    #[serde(default)]
+    pub viewer: Option<CommunityViewerDto>,
 }
 
 impl From<CommunityPromptSummaryResponse> for CommunityPromptSummaryDto {
@@ -317,7 +322,9 @@ impl From<CommunityPromptSummaryResponse> for CommunityPromptSummaryDto {
             tags: response.tags,
             license: response.license,
             copy_count: IdString::from(response.copy_count),
+            star_count: IdString::from(response.star_count),
             published_at: response.published_at,
+            viewer: response.viewer,
         }
     }
 }
@@ -333,7 +340,11 @@ pub struct CommunityPromptResponse {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: i64,
+    #[serde(default)]
+    pub star_count: i64,
     pub published_at: String,
+    #[serde(default)]
+    pub viewer: Option<CommunityViewerDto>,
     pub body: String,
     pub category: Option<String>,
     pub status: String,
@@ -350,7 +361,9 @@ impl From<CommunityPromptResponse> for CommunityPromptDto {
             tags: response.tags,
             license: response.license,
             copy_count: IdString::from(response.copy_count),
+            star_count: IdString::from(response.star_count),
             published_at: response.published_at,
+            viewer: response.viewer,
             body: response.body,
             category: response.category,
             status: response.status,
@@ -370,6 +383,58 @@ impl From<CommunityPromptPageResponse> for CommunityPromptPageDto {
     fn from(response: CommunityPromptPageResponse) -> Self {
         Self {
             items: response.items.into_iter().map(Into::into).collect(),
+            next_cursor: response.next_cursor,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityMarksResponse {
+    pub saved: bool,
+    pub starred: bool,
+    pub star_count: i64,
+}
+
+impl From<CommunityMarksResponse> for CommunityMarksDto {
+    fn from(response: CommunityMarksResponse) -> Self {
+        Self {
+            saved: response.saved,
+            starred: response.starred,
+            star_count: IdString::from(response.star_count),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCollectionItemResponse {
+    pub id: String,
+    pub added_at: String,
+    pub status: String,
+    pub prompt: Option<CommunityPromptSummaryResponse>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommunityCollectionPageResponse {
+    pub items: Vec<CommunityCollectionItemResponse>,
+    pub next_cursor: Option<String>,
+}
+
+impl From<CommunityCollectionPageResponse> for CommunityCollectionPageDto {
+    fn from(response: CommunityCollectionPageResponse) -> Self {
+        Self {
+            items: response
+                .items
+                .into_iter()
+                .map(|item| CommunityCollectionItemDto {
+                    id: item.id,
+                    added_at: item.added_at,
+                    status: item.status,
+                    prompt: item.prompt.map(Into::into),
+                })
+                .collect(),
             next_cursor: response.next_cursor,
         }
     }
