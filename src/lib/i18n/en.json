@@ -208,7 +208,7 @@
   "validation.invalid": "The submitted data is not valid.",
   "validation.email": "The email address is not valid.",
   "validation.password": "The password does not meet the security policy.",
-  "auth.invalid_token": "The link or token is invalid or expired.",
+  "auth.invalid_token": "The code is not valid or has expired.",
   "auth.invalid_credentials": "Incorrect email or password.",
   "auth.invalid_refresh": "Your session expired. Please sign in again.",
   "auth.unauthorized": "Please sign in to continue.",

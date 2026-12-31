@@ -14,6 +14,7 @@ use time::OffsetDateTime;
 use crate::error::{ApiError, ApiResult};
 use crate::ids::{is_valid_ulid, new_ulid};
 use crate::services::audit::record_audit;
+use crate::services::community_marks::viewer_marks;
 use crate::state::AppState;
 use crate::time_utils::{format_ts, now_utc};
 use crate::validation::{
@@ -25,6 +26,15 @@ const EXCERPT_CHARS: usize = 280;
 const MAX_PAGE_LIMIT: i64 = 50;
 const DEFAULT_PAGE_LIMIT: i64 = 20;
 
+/// Relación de la cuenta autenticada con un prompt del catálogo (ADR-046).
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewerMarks {
+    pub saved: bool,
+    pub starred: bool,
+    pub is_author: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CommunityPromptSummary {
@@ -35,7 +45,11 @@ pub struct CommunityPromptSummary {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: i64,
+    /// Estrellas de otras cuentas; no incluye la del propio autor.
+    pub star_count: i64,
     pub published_at: String,
+    /// `null` si la petición es anónima.
+    pub viewer: Option<ViewerMarks>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -48,7 +62,11 @@ pub struct CommunityPrompt {
     pub tags: Vec<String>,
     pub license: String,
     pub copy_count: i64,
+    /// Estrellas de otras cuentas; no incluye la del propio autor.
+    pub star_count: i64,
     pub published_at: String,
+    /// `null` si la petición es anónima.
+    pub viewer: Option<ViewerMarks>,
     pub body: String,
     pub category: Option<String>,
     pub status: String,
@@ -98,7 +116,7 @@ pub struct CommunityListQuery {
     pub cursor: Option<String>,
 }
 
-fn not_found() -> ApiError {
+pub(crate) fn not_found() -> ApiError {
     ApiError::not_found("community.not_found", "prompt comunitario no encontrado")
 }
 
@@ -109,11 +127,34 @@ fn forbidden() -> ApiError {
     )
 }
 
+/// Columnas de `community_prompts cp` que necesita [`row_to_summary`].
+pub(crate) const SUMMARY_COLUMNS: &str = "cp.id, cp.title, cp.excerpt, cp.author_name, cp.license,
+     cp.copy_count, cp.star_count, cp.published_at";
+
+/// Tamaño de página validado, con el valor por defecto si no se indica.
+pub(crate) fn page_limit(raw: Option<i64>) -> ApiResult<i64> {
+    let limit = raw.unwrap_or(DEFAULT_PAGE_LIMIT);
+    if (1..=MAX_PAGE_LIMIT).contains(&limit) {
+        Ok(limit)
+    } else {
+        Err(ApiError::validation(
+            "limit",
+            "validation.invalid",
+            "limit debe estar entre 1 y 50",
+        ))
+    }
+}
+
+/// Cursor siguiente cuando se pidió una fila de más (`fetched > limit`).
+pub(crate) fn next_cursor(fetched: usize, limit: i64, offset: i64) -> Option<String> {
+    (i64::try_from(fetched).unwrap_or(0) > limit).then(|| encode_offset(offset + limit))
+}
+
 fn encode_offset(offset: i64) -> String {
     URL_SAFE_NO_PAD.encode(format!("o:{offset}").as_bytes())
 }
 
-fn decode_offset(raw: &str) -> ApiResult<i64> {
+pub(crate) fn decode_offset(raw: &str) -> ApiResult<i64> {
     let invalid = || ApiError::validation("cursor", "validation.invalid", "cursor inválido");
     let bytes = URL_SAFE_NO_PAD
         .decode(raw.as_bytes())
@@ -263,9 +304,10 @@ fn build_excerpt(body: &str) -> String {
     }
 }
 
-fn row_to_summary(
+pub(crate) fn row_to_summary(
     row: &sqlx::postgres::PgRow,
     tags: Vec<String>,
+    viewer: Option<ViewerMarks>,
 ) -> Result<CommunityPromptSummary, sqlx::Error> {
     let published_at: OffsetDateTime = row.try_get("published_at")?;
     Ok(CommunityPromptSummary {
@@ -276,15 +318,18 @@ fn row_to_summary(
         tags,
         license: row.try_get("license")?,
         copy_count: i64::from(row.try_get::<i32, _>("copy_count")?),
+        star_count: i64::from(row.try_get::<i32, _>("star_count")?),
         published_at: format_ts(published_at),
+        viewer,
     })
 }
 
 fn row_to_prompt(
     row: &sqlx::postgres::PgRow,
     tags: Vec<String>,
+    viewer: Option<ViewerMarks>,
 ) -> Result<CommunityPrompt, sqlx::Error> {
-    let summary = row_to_summary(row, tags)?;
+    let summary = row_to_summary(row, tags, viewer)?;
     Ok(CommunityPrompt {
         id: summary.id,
         title: summary.title,
@@ -293,7 +338,9 @@ fn row_to_prompt(
         tags: summary.tags,
         license: summary.license,
         copy_count: summary.copy_count,
+        star_count: summary.star_count,
         published_at: summary.published_at,
+        viewer: summary.viewer,
         body: row.try_get("body")?,
         category: row.try_get("category")?,
         status: row.try_get("status")?,
@@ -301,8 +348,8 @@ fn row_to_prompt(
     })
 }
 
-const PROMPT_COLUMNS: &str = "id, title, excerpt, author_name, license, copy_count, published_at,
-     body, category, status, source_version_number";
+const PROMPT_COLUMNS: &str = "id, title, excerpt, author_name, license, copy_count, star_count,
+     published_at, body, category, status, source_version_number";
 
 async fn fetch_prompt_row(
     conn: &mut PgConnection,
@@ -331,7 +378,7 @@ async fn tags_for_prompt(conn: &mut PgConnection, id: &str) -> Result<Vec<String
     .await
 }
 
-async fn load_tags_map(
+pub(crate) async fn load_tags_map(
     pool: &PgPool,
     ids: &[String],
 ) -> Result<HashMap<String, Vec<String>>, sqlx::Error> {
@@ -510,7 +557,13 @@ pub async fn publish(
         tags,
         license,
         copy_count: 0,
+        star_count: 0,
         published_at: format_ts(now),
+        viewer: Some(ViewerMarks {
+            saved: false,
+            starred: false,
+            is_author: true,
+        }),
         body,
         category,
         status: "published".to_string(),
@@ -522,7 +575,11 @@ pub async fn publish(
 ///
 /// # Errors
 /// [`ApiError`] de validación de filtros/cursor o interno.
-pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<CommunityPromptPage> {
+pub async fn list(
+    state: &AppState,
+    viewer_id: Option<&str>,
+    query: CommunityListQuery,
+) -> ApiResult<CommunityPromptPage> {
     let q = match query.q {
         None => None,
         Some(raw) => {
@@ -575,21 +632,14 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
         }
     };
     let sort = query.sort.unwrap_or_else(|| "recent".to_string());
-    if !matches!(sort.as_str(), "recent" | "popular" | "relevance") {
+    if !matches!(sort.as_str(), "recent" | "popular" | "stars" | "relevance") {
         return Err(ApiError::validation(
             "sort",
             "validation.invalid",
-            "sort debe ser recent, popular o relevance",
+            "sort debe ser recent, popular, stars o relevance",
         ));
     }
-    let limit = query.limit.unwrap_or(DEFAULT_PAGE_LIMIT);
-    if !(1..=MAX_PAGE_LIMIT).contains(&limit) {
-        return Err(ApiError::validation(
-            "limit",
-            "validation.invalid",
-            "limit debe estar entre 1 y 50",
-        ));
-    }
+    let limit = page_limit(query.limit)?;
     let offset = match query.cursor {
         None => 0,
         Some(raw) if raw.is_empty() => 0,
@@ -597,6 +647,7 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
     };
 
     let order_by = match (sort.as_str(), q.is_some()) {
+        ("stars", _) => "cp.star_count DESC, cp.published_at DESC, cp.id DESC",
         ("popular", _) => "cp.copy_count DESC, cp.published_at DESC, cp.id DESC",
         ("relevance", true) => {
             "GREATEST(similarity(cp.title, $4), similarity(cp.body, $4)) DESC, cp.published_at DESC, cp.id DESC"
@@ -604,8 +655,7 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
         _ => "cp.published_at DESC, cp.id DESC",
     };
     let sql = format!(
-        "SELECT cp.id, cp.title, cp.excerpt, cp.author_name, cp.license, cp.copy_count,
-                cp.published_at
+        "SELECT {SUMMARY_COLUMNS}
          FROM community_prompts cp
          WHERE cp.status = 'published'
            AND ($1::text IS NULL OR cp.title ILIKE $1 ESCAPE '\\' OR cp.body ILIKE $1 ESCAPE '\\')
@@ -628,7 +678,7 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
         .fetch_all(&state.pool)
         .await?;
 
-    let has_more = i64::try_from(rows.len()).unwrap_or(0) > limit;
+    let next_cursor = next_cursor(rows.len(), limit, offset);
     let rows: Vec<_> = rows
         .into_iter()
         .take(usize::try_from(limit).unwrap_or(0))
@@ -638,20 +688,14 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
         .filter_map(|row| row.try_get::<String, _>("id").ok())
         .collect();
     let mut tags_map = load_tags_map(&state.pool, &ids).await?;
+    let mut viewer = viewer_marks(state, viewer_id, &ids).await?;
 
     let mut items = Vec::with_capacity(rows.len());
     for row in &rows {
         let id: String = row.try_get("id")?;
         let tags = tags_map.remove(&id).unwrap_or_default();
-        items.push(row_to_summary(row, tags)?);
+        items.push(row_to_summary(row, tags, viewer.remove(&id))?);
     }
-    let next_cursor = if has_more {
-        Some(encode_offset(
-            offset + i64::try_from(items.len()).unwrap_or(0),
-        ))
-    } else {
-        None
-    };
     Ok(CommunityPromptPage { items, next_cursor })
 }
 
@@ -659,14 +703,21 @@ pub async fn list(state: &AppState, query: CommunityListQuery) -> ApiResult<Comm
 ///
 /// # Errors
 /// [`ApiError`] 404 si no existe o no está publicado.
-pub async fn get(state: &AppState, id: &str) -> ApiResult<CommunityPrompt> {
+pub async fn get(
+    state: &AppState,
+    viewer_id: Option<&str>,
+    id: &str,
+) -> ApiResult<CommunityPrompt> {
     let mut tx = state.pool.begin().await?;
     let Some(row) = fetch_published_prompt_row(&mut tx, id).await? else {
         return Err(not_found());
     };
     let tags = tags_for_prompt(&mut tx, id).await?;
     tx.commit().await?;
-    Ok(row_to_prompt(&row, tags)?)
+    let viewer = viewer_marks(state, viewer_id, &[id.to_string()])
+        .await?
+        .remove(id);
+    Ok(row_to_prompt(&row, tags, viewer)?)
 }
 
 /// Actualiza metadatos (título, tags, licencia) del snapshot propio.
@@ -765,7 +816,10 @@ pub async fn patch(
     };
     let tags_now = tags_for_prompt(&mut tx, id).await?;
     tx.commit().await?;
-    Ok(row_to_prompt(&row, tags_now)?)
+    let viewer = viewer_marks(state, Some(user_id), &[id.to_string()])
+        .await?
+        .remove(id);
+    Ok(row_to_prompt(&row, tags_now, viewer)?)
 }
 
 /// Retira el snapshot publicado por su autor (tombstone lógico).
@@ -828,7 +882,7 @@ pub async fn copy(
     let now = now_utc();
     let mut tx = state.pool.begin().await?;
     let exists = sqlx::query(
-        "SELECT id FROM community_prompts WHERE id = $1 AND status = 'published' FOR SHARE",
+        "SELECT id FROM community_prompts WHERE id = $1 AND status = 'published' FOR NO KEY UPDATE",
     )
     .bind(id)
     .fetch_optional(&mut *tx)

@@ -13,12 +13,15 @@
 use tauri::State;
 
 use crate::community::dto::{
-    AccountExportDto, CommunityListQuery, CommunityPromptDto, CommunityPromptPageDto,
-    CommunitySessionStatusDto, CommunitySyncStatusDto, CopyCommunityPromptInput,
-    ForgotPasswordInput, LoginInput, PublishCommunityPromptInput, RegisterInput,
-    ReportCommunityPromptInput, ReportCreatedDto, ResetPasswordInput, SessionDto, SyncRunResultDto,
-    UpdateCommunityPromptInput, UserDto, VerifyEmailInput,
+    AccountExportDto, CommunityCollectionPageDto, CommunityCollectionQuery, CommunityListQuery,
+    CommunityMarksDto, CommunityPromptDto, CommunityPromptPageDto, CommunitySessionStatusDto,
+    CommunitySyncStatusDto, CopyCommunityPromptInput, ForgotPasswordInput, LoginInput,
+    PublishCommunityPromptInput, PublishLocalPromptInput, RegisterInput,
+    ReportCommunityPromptInput, ReportCreatedDto, ResetPasswordInput, SessionDto,
+    SetCommunityMarkInput, SyncRunResultDto, UpdateCommunityPromptInput, UserDto, VerifyEmailInput,
 };
+use crate::community::library;
+use crate::dto::PromptDto;
 use crate::errors::AppError;
 use crate::state::AppBootstrap;
 
@@ -249,6 +252,67 @@ pub async fn community_publish_prompt(
 ) -> Result<CommunityPromptDto, AppError> {
     let state = bootstrap.ready().await?;
     state.community.publish_prompt(input).await
+}
+
+/// Publica la versión vigente de un prompt de la biblioteca local.
+///
+/// # Errors
+/// [`AppError`] `prompt.not_found`, `prompt.trashed` o los de
+/// [`community_publish_prompt`].
+#[allow(clippy::unreachable)]
+#[tauri::command]
+#[specta::specta]
+pub async fn community_publish_local(
+    bootstrap: State<'_, AppBootstrap>,
+    input: PublishLocalPromptInput,
+) -> Result<CommunityPromptDto, AppError> {
+    let state = bootstrap.ready().await?;
+    library::publish_local(&state.community, &state.db, &state.prompt_reader, input).await
+}
+
+/// Copia un prompt del catálogo a la biblioteca local, con su atribución.
+///
+/// # Errors
+/// [`AppError`] `community.not_found`, de red, validación o almacenamiento.
+#[allow(clippy::unreachable)]
+#[tauri::command]
+#[specta::specta]
+pub async fn community_import_prompt(
+    bootstrap: State<'_, AppBootstrap>,
+    id: String,
+) -> Result<PromptDto, AppError> {
+    let state = bootstrap.ready().await?;
+    library::import_to_library(&state.community, &state.prompt_writer, &id).await
+}
+
+/// Pone o quita un guardado o una estrella (idempotente).
+///
+/// # Errors
+/// [`AppError`] `community.not_found`, `auth.unauthorized` o de red.
+#[allow(clippy::unreachable)]
+#[tauri::command]
+#[specta::specta]
+pub async fn community_set_mark(
+    bootstrap: State<'_, AppBootstrap>,
+    input: SetCommunityMarkInput,
+) -> Result<CommunityMarksDto, AppError> {
+    let state = bootstrap.ready().await?;
+    state.community.set_mark(input).await
+}
+
+/// Lista las publicaciones, los guardados o las estrellas de la cuenta.
+///
+/// # Errors
+/// [`AppError`] `auth.unauthorized`, `validation.invalid` o de red.
+#[allow(clippy::unreachable)]
+#[tauri::command]
+#[specta::specta]
+pub async fn community_list_collection(
+    bootstrap: State<'_, AppBootstrap>,
+    query: CommunityCollectionQuery,
+) -> Result<CommunityCollectionPageDto, AppError> {
+    let state = bootstrap.ready().await?;
+    state.community.list_collection(query).await
 }
 
 /// Edita título, tags o licencia de una publicación propia.

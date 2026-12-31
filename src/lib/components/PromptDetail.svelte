@@ -28,6 +28,7 @@
     onTrash,
     onRestorePrompt,
     onDeleteForever,
+    onPublish,
   }: {
     detail: PromptDetailDto;
     categories: CategoryDto[];
@@ -49,6 +50,8 @@
     onTrash: (id: string) => Promise<void>;
     onRestorePrompt: (id: string) => Promise<void>;
     onDeleteForever: (id: string) => Promise<void>;
+    /** Solo con la comunidad conectada. */
+    onPublish?: (prompt: { id: string; title: string }) => void;
   } = $props();
 
   const DIFF_PREVIEW_LINES = 400;
@@ -353,6 +356,17 @@
             <Icon name="edit" size={15} />
             <span>{t('ui.edit')}</span>
           </button>
+          {#if onPublish}
+            <button
+              type="button"
+              class="btn btn-secondary"
+              disabled={busy}
+              onclick={() => onPublish({ id: detail.id, title: detail.title })}
+            >
+              <Icon name="users" size={15} />
+              <span>{t('ui.publish')}</span>
+            </button>
+          {/if}
           <button
             type="button"
             class="btn btn-danger-quiet"

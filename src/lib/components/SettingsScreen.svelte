@@ -3,7 +3,8 @@
   import type { VaultExportDto } from '$lib/api/bindings';
   import type { createUpdateStore } from '$lib/stores/update.svelte';
   import { formatDate, t } from '$lib/i18n';
-  import { FEATURE_FLAGS } from '$lib/config/features';
+  import { COMMUNITY_BUILD } from '$lib/config/features';
+  import { hasCommunityConsent, setCommunityConsent } from '$lib/stores/community-consent.svelte';
   import {
     getThemePreference,
     setThemePreference,
@@ -16,6 +17,7 @@
     updates,
     onToast,
     onDataChanged,
+    onCommunityDisconnect,
   }: {
     updates: ReturnType<typeof createUpdateStore>;
     onToast: (payload: {
@@ -24,6 +26,8 @@
       params?: Record<string, string | number>;
     }) => void;
     onDataChanged: () => Promise<void>;
+    /** Cierra la sesión de Comunidad al retirar el consentimiento. */
+    onCommunityDisconnect?: () => void;
   } = $props();
 
   let pasteBackupJson = $state('');
@@ -338,11 +342,27 @@
   <section class="panel community-panel" aria-labelledby="community-heading">
     <header class="panel-head">
       <h3 id="community-heading">{t('ui.community_heading')}</h3>
-      <span class="badge">{t('ui.coming_soon')}</span>
+      {#if !COMMUNITY_BUILD}
+        <span class="badge">{t('ui.coming_soon')}</span>
+      {/if}
     </header>
-    <p class="field-hint">{t('ui.community_coming_soon')}</p>
-    {#if FEATURE_FLAGS.communityMode}
-      <!-- El formulario de cuenta llega con el backend de la Fase 3. -->
+    {#if COMMUNITY_BUILD}
+      <label class="checkbox-row">
+        <input
+          type="checkbox"
+          aria-describedby="community-consent-hint"
+          checked={hasCommunityConsent()}
+          onchange={(event) => {
+            const granted = event.currentTarget.checked;
+            setCommunityConsent(granted);
+            if (!granted) onCommunityDisconnect?.();
+          }}
+        />
+        <span>{t('ui.consent_toggle')}</span>
+      </label>
+      <p id="community-consent-hint" class="field-hint">{t('ui.consent_toggle_hint')}</p>
+    {:else}
+      <p class="field-hint">{t('ui.community_coming_soon')}</p>
     {/if}
   </section>
 </section>

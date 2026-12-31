@@ -16,7 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::json;
@@ -191,6 +191,17 @@ pub fn build_router(state: AppState) -> Router {
                 .delete(community::delete_prompt),
         )
         .route("/v1/community/prompts/{id}/copy", post(community::copy))
+        .route(
+            "/v1/community/prompts/{id}/save",
+            put(community::save).delete(community::unsave),
+        )
+        .route(
+            "/v1/community/prompts/{id}/star",
+            put(community::star).delete(community::unstar),
+        )
+        .route("/v1/me/community/published", get(community::my_published))
+        .route("/v1/me/community/saved", get(community::my_saved))
+        .route("/v1/me/community/starred", get(community::my_starred))
         .route("/v1/reports", post(reports::create));
 
     for (name, value) in security_headers {

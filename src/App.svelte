@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick } from 'svelte';
   import { api } from '$lib/api/client';
   import type { AppError, AppStatusDto, PromptDetailDto } from '$lib/api/bindings';
+  import { COMMUNITY_BUILD } from '$lib/config/features';
   import { createScrollSpy, revealSection, type ScrollSpy } from '$lib/dom/scroll';
   import { promptFieldForError } from '$lib/domain/prompt-form';
   import { t } from '$lib/i18n';
+  import { hasCommunityConsent } from '$lib/stores/community-consent.svelte';
   import { createLibraryPrefsStore } from '$lib/stores/library-prefs.svelte';
   import { createSearchStore } from '$lib/stores/search.svelte';
   import { createTaxonomyStore } from '$lib/stores/taxonomy.svelte';
@@ -17,7 +19,9 @@
   import PromptDetail from '$lib/components/PromptDetail.svelte';
   import SettingsScreen from '$lib/components/SettingsScreen.svelte';
 
-  type ScreenId = 'library' | 'editor' | 'settings';
+  type SectionId = 'library' | 'editor' | 'settings';
+  type CommunityView = 'community' | 'profile';
+  type CommunityModule = typeof import('$lib/components/community');
   interface ToastPayload {
     kind: 'ok' | 'error';
     key: string;
@@ -32,7 +36,7 @@
   const TOAST_OK_MS = 3500;
 
   /** Anclas del documento único (ADR-038), en orden de aparición. */
-  const SECTIONS: readonly { id: ScreenId; elementId: string; headingId: string }[] = [
+  const SECTIONS: readonly { id: SectionId; elementId: string; headingId: string }[] = [
     { id: 'library', elementId: 'biblioteca', headingId: 'library-heading' },
     { id: 'editor', elementId: 'nuevo', headingId: 'editor-heading' },
     { id: 'settings', elementId: 'ajustes', headingId: 'settings-heading' },
@@ -40,7 +44,11 @@
 
   let appStatus = $state<AppStatusDto | null>(null);
   let recovering = $state(false);
-  let activeScreen = $state<ScreenId>('library');
+  let activeScreen = $state<SectionId | CommunityView>('library');
+  /** Vista de Comunidad en pantalla; `null` = el documento local de siempre. */
+  let communityView = $derived(
+    activeScreen === 'community' || activeScreen === 'profile' ? activeScreen : null,
+  );
   let toast = $state<ToastPayload | null>(null);
 
   let activeDetail = $state<PromptDetailDto | null>(null);
@@ -53,7 +61,15 @@
   let editorResetToken = $state(0);
   let pendingOpenId = $state<string | null>(null);
 
-  let modalOpen = $derived(activeDetail !== null || pendingOpenId !== null);
+  /** Solo se rellena en la build con el Modo Comunidad (ADR-039). */
+  let community = $state.raw<{
+    ui: CommunityModule;
+    store: ReturnType<CommunityModule['createCommunityStore']>;
+  } | null>(null);
+
+  let modalOpen = $derived(
+    activeDetail !== null || pendingOpenId !== null || (community?.store.modalOpen ?? false),
+  );
 
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let scrollSpy: ScrollSpy | undefined;
@@ -67,7 +83,10 @@
 
   onMount(() => {
     void bootstrap();
-    scrollSpy = createScrollSpy(SECTIONS, (screen) => (activeScreen = screen));
+    if (COMMUNITY_BUILD) void loadCommunity();
+    scrollSpy = createScrollSpy(SECTIONS, (section) => {
+      if (!communityView) activeScreen = section;
+    });
     window.addEventListener('popstate', onPopState);
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => {
@@ -82,7 +101,20 @@
     search.dispose();
     taxonomy.dispose();
     updates.dispose();
+    community?.store.dispose();
   });
+
+  /** Carga el código de Comunidad; no abre ninguna conexión por sí sola. */
+  async function loadCommunity(): Promise<void> {
+    const ui = await import('$lib/components/community');
+    community = {
+      ui,
+      store: ui.createCommunityStore({
+        onToast: handleToast,
+        onImported: () => void refreshAfterSave(),
+      }),
+    };
+  }
 
   async function bootstrap(): Promise<void> {
     const statusResult = await api.app.status();
@@ -140,6 +172,7 @@
     activeDetail = null;
     detailDirty = false;
     confirmingDetailClose = false;
+    community?.store.closeDialog();
   }
 
   function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -148,11 +181,18 @@
     event.returnValue = '';
   }
 
-  function navigate(screen: ScreenId): void {
+  async function navigate(screen: SectionId | CommunityView): Promise<void> {
     const section = SECTIONS.find((entry) => entry.id === screen);
-    if (!section) return;
+    const switchesView = communityView !== null || !section;
     activeScreen = screen;
     scrollSpy?.hold();
+    if (switchesView) await tick();
+    if (!section) {
+      window.scrollTo(0, 0);
+      const headingId = screen === 'profile' ? 'profile-heading' : 'community-view-heading';
+      document.getElementById(headingId)?.focus({ preventScroll: true });
+      return;
+    }
     revealSection(
       document.getElementById(section.elementId),
       document.getElementById(section.headingId),
@@ -354,8 +394,10 @@
 <AppShell
   {activeScreen}
   inert={modalOpen}
-  onNavigate={navigate}
-  onNewPrompt={() => navigate('editor')}
+  community={community !== null}
+  connected={community !== null && hasCommunityConsent()}
+  onNavigate={(screen: SectionId | CommunityView) => void navigate(screen)}
+  onNewPrompt={() => void navigate('editor')}
 >
   {#if updates.notify && updates.notice}
     <section class="panel update-notice" aria-labelledby="update-notice-heading">
@@ -398,26 +440,39 @@
       {/if}
     </section>
   {:else}
-    <LibraryScreen
-      {search}
-      {taxonomy}
-      {prefs}
-      onOpen={requestOpen}
-      onCopy={(id: string) => void copyPromptById(id)}
-      onToggleFavorite={(id: string) => void toggleFavorite(id)}
-      onNewPrompt={() => navigate('editor')}
-      onToast={handleToast}
-    />
+    <!-- Oculto, no desmontado: un borrador del editor sobrevive al cambio de vista. -->
+    <div class="local-view" hidden={communityView !== null}>
+      <LibraryScreen
+        {search}
+        {taxonomy}
+        {prefs}
+        onOpen={requestOpen}
+        onCopy={(id: string) => void copyPromptById(id)}
+        onToggleFavorite={(id: string) => void toggleFavorite(id)}
+        onNewPrompt={() => void navigate('editor')}
+        onToast={handleToast}
+      />
 
-    <EditorScreen
-      {taxonomy}
-      onSaved={refreshAfterSave}
-      onToast={handleToast}
-      onDirtyChange={(dirty: boolean) => (editorDirty = dirty)}
-      resetToken={editorResetToken}
-    />
+      <EditorScreen
+        {taxonomy}
+        onSaved={refreshAfterSave}
+        onToast={handleToast}
+        onDirtyChange={(dirty: boolean) => (editorDirty = dirty)}
+        resetToken={editorResetToken}
+      />
 
-    <SettingsScreen {updates} onToast={handleToast} onDataChanged={refreshAfterImport} />
+      <SettingsScreen
+        {updates}
+        onToast={handleToast}
+        onDataChanged={refreshAfterImport}
+        onCommunityDisconnect={() => void community?.store.disconnect()}
+      />
+    </div>
+    {#if community && communityView === 'community'}
+      <community.ui.CommunityScreen store={community.store} />
+    {:else if community && communityView === 'profile'}
+      <community.ui.ProfileScreen store={community.store} />
+    {/if}
   {/if}
 </AppShell>
 
@@ -436,7 +491,12 @@
     onTrash={trashPrompt}
     onRestorePrompt={restorePrompt}
     onDeleteForever={deleteForever}
+    onPublish={community && hasCommunityConsent() ? community.store.requestPublish : undefined}
   />
+{/if}
+
+{#if community}
+  <community.ui.CommunityDialogs store={community.store} />
 {/if}
 
 {#if confirmingDetailClose}
@@ -478,6 +538,10 @@
 </div>
 
 <style>
+  .local-view:not([hidden]) {
+    display: contents;
+  }
+
   .update-notice {
     display: flex;
     flex-wrap: wrap;

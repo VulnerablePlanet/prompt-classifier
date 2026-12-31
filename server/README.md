@@ -53,14 +53,15 @@ cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 ```
 
-Cobertura: 14 tests unitarios + 28 de integración (`tests/auth.rs`,
-`tests/sync.rs`, `tests/community.rs`, `tests/reports.rs`, `tests/account.rs`).
+Cobertura: 14 tests unitarios + 38 de integración (`tests/auth.rs`,
+`tests/sync.rs`, `tests/community.rs`, `tests/community_marks.rs`, `tests/reports.rs`, `tests/account.rs`).
 
 ## Estructura
 
 - `migrations/0001_initial_schema.sql` — esquema completo (usuarios,
   sesiones, tokens, sync, catálogo comunitario, reportes, moderación,
   auditoría). Migraciones append-only.
+- `migrations/0002_community_saves_stars.sql` — guardados y estrellas (ADR-046).
 - `src/routes/` — handlers `/v1/*`, cabeceras de seguridad, rate limit,
   límite de cuerpo y logging sin query strings ni cuerpos.
 - `src/services/` — casos de uso: `auth`, `sync`, `community`, `reports`,

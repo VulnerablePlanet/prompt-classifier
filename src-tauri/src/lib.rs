@@ -111,6 +111,10 @@ pub fn build_specta() -> tauri_specta::Builder<tauri::Wry> {
         commands::community::community_list_prompts,
         commands::community::community_get_prompt,
         commands::community::community_publish_prompt,
+        commands::community::community_publish_local,
+        commands::community::community_import_prompt,
+        commands::community::community_set_mark,
+        commands::community::community_list_collection,
         commands::community::community_update_prompt,
         commands::community::community_delete_prompt,
         commands::community::community_copy_prompt,
@@ -134,7 +138,13 @@ pub fn run() {
     // Se ejecuta antes de levantar la ventana y es seguro aunque la UI no abra.
     if cfg!(debug_assertions) || std::env::var("PROMPTVAULT_EXPORT_BINDINGS").is_ok() {
         let path = std::env::var("PROMPTVAULT_BINDINGS_PATH").unwrap_or_else(|_| {
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/api/bindings.ts").to_string()
+            // Cada build regenera los suyos: los de Comunidad no pisan los normales.
+            let name = if cfg!(feature = "community") {
+                "bindings.community.ts"
+            } else {
+                "bindings.ts"
+            };
+            format!("{}/../src/lib/api/{name}", env!("CARGO_MANIFEST_DIR"))
         });
         match specta_builder.export(specta_typescript::Typescript::default(), &path) {
             Ok(()) => {

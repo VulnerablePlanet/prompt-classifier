@@ -434,3 +434,37 @@ async fn cabeceras_de_seguridad_y_errores_estables(pool: sqlx::PgPool) {
     assert!(malformed.json["error"]["code"].is_string());
     assert!(malformed.json["error"]["message"].is_string());
 }
+
+/// Quien pierde el código de verificación no puede pedir otro: restablecer la
+/// contraseña, que también exige acceso al correo, debe desbloquear la cuenta.
+#[sqlx::test(migrations = "./migrations")]
+async fn restablecer_la_contrasena_verifica_el_correo(pool: sqlx::PgPool) {
+    let app = TestApp::new(pool).await;
+    register(&app, "perdido@example.com", STRONG_PASSWORD).await;
+    let blocked = login(&app, "perdido@example.com", STRONG_PASSWORD).await;
+    assert_eq!(blocked.json["error"]["code"], "auth.email_not_verified");
+
+    app.request(
+        "POST",
+        "/v1/auth/password/forgot",
+        None,
+        Some(json!({ "email": "perdido@example.com" })),
+    )
+    .await;
+    let token = app
+        .email
+        .last_token("password-reset", "perdido@example.com")
+        .expect("código de recuperación");
+    let reset = app
+        .request(
+            "POST",
+            "/v1/auth/password/reset",
+            None,
+            Some(json!({ "token": token, "password": "OtraClaveSegura9!" })),
+        )
+        .await;
+    assert!(reset.status.is_success(), "{}", reset.raw);
+
+    let entered = login(&app, "perdido@example.com", "OtraClaveSegura9!").await;
+    assert_eq!(entered.status, StatusCode::OK, "{}", entered.raw);
+}

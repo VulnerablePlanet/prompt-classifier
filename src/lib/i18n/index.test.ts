@@ -7,6 +7,8 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import communityEn from './community.en.json';
+import communityEs from './community.es.json';
 import en from './en.json';
 import es from './es.json';
 import { formatDate, getLocale, initLocale, setLocale, t, tc } from './index';
@@ -64,6 +66,7 @@ describe('i18n', () => {
     // Si Rust emite un código nuevo y solo se agrega a un catálogo, el usuario
     // del otro idioma vería la clave cruda. Este test obliga a cerrarlo.
     expect(Object.keys(es).sort()).toEqual(Object.keys(en).sort());
+    expect(Object.keys(communityEs).sort()).toEqual(Object.keys(communityEn).sort());
   });
 
   it('cubre todos los códigos de error que Rust puede emitir hoy', () => {

@@ -5,6 +5,7 @@
 pub mod apply;
 pub mod dto;
 pub mod http;
+pub mod library;
 pub mod service;
 pub mod sync;
 pub mod tokens;

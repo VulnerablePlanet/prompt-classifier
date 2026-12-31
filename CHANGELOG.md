@@ -18,6 +18,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - Confirmación antes de eliminar un prompt definitivamente y antes de cerrar un detalle con una edición sin guardar (botón, `Escape` o «atrás» del sistema).
 - Biblioteca: «Limpiar filtros», «Reintentar» si falla la lectura, acceso directo para crear el primer prompt y aviso de que la búsqueda por texto no aplica los filtros.
 - `Ctrl+Enter` también guarda al editar desde el detalle, y enlace «Saltar al contenido» para navegación por teclado.
+- Modo Comunidad, apagado en las versiones publicadas y disponible en desarrollo con `pnpm dev:community` (ADR-046): explorar y buscar prompts de otras personas, guardarlos, darles estrella, añadirlos a la biblioteca con su atribución, publicar los propios y reportar. El perfil reúne Publicados, Guardados y Con estrella, y la cuenta. No se conecta hasta aceptarlo.
 - Flag de compilación `FEATURE_FLAGS.communityMode` desactivado; Ajustes muestra el Modo Comunidad como «Próximamente» sin formularios de cuenta ni conexiones de red nuevas.
 
 ### Cambiado

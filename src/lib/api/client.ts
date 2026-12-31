@@ -34,7 +34,7 @@ function normalizeError(error: unknown): AppError {
  * `Error` (IPC caída, `__TAURI_INTERNALS__` ausente…). Sin el `catch`, esa
  * excepción escapaba del contrato.
  */
-async function unwrap<T>(
+export async function unwrap<T>(
   promise: Promise<{ status: 'ok'; data: T } | { status: 'error'; error: AppError }>,
 ): Promise<Result<T, AppError>> {
   try {

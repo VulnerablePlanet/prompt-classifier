@@ -84,6 +84,19 @@ impl PromptWriter {
     /// [`AppError`] de validación (RN-13, RN-09) o de almacenamiento si la
     /// transacción falla.
     pub async fn create(&self, input: CreatePromptInput) -> Result<Prompt, AppError> {
+        self.create_with_note(input, None).await
+    }
+
+    /// Como [`Self::create`], con una nota en la versión 1 (p. ej. la atribución
+    /// de un prompt importado de la comunidad).
+    ///
+    /// # Errors
+    /// Los mismos que [`Self::create`].
+    pub async fn create_with_note(
+        &self,
+        input: CreatePromptInput,
+        editor_note: Option<String>,
+    ) -> Result<Prompt, AppError> {
         let prepared = prepare_prompt(input.title.as_deref(), &input.body, &input.tags)?;
 
         // UNA transacción para todo (D-14). `BEGIN IMMEDIATE` evita BUSY_SNAPSHOT.
@@ -124,7 +137,7 @@ impl PromptWriter {
             body_size: prepared.body_size,
             token_estimate: prepared.token_estimate,
             change_kind: change_kind_for(input.source),
-            editor_note: None,
+            editor_note,
             created_at: now.clone(),
         };
         self.versions

@@ -208,7 +208,7 @@
   "validation.invalid": "Los datos enviados no son válidos.",
   "validation.email": "El correo electrónico no tiene un formato válido.",
   "validation.password": "La contraseña no cumple la política de seguridad.",
-  "auth.invalid_token": "El enlace o token no es válido o expiró.",
+  "auth.invalid_token": "El código no es válido o ha caducado.",
   "auth.invalid_credentials": "Correo o contraseña incorrectos.",
   "auth.invalid_refresh": "La sesión expiró. Inicia sesión de nuevo.",
   "auth.unauthorized": "Debes iniciar sesión para continuar.",

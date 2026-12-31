@@ -11,10 +11,12 @@ use serde_json::Value;
 use crate::errors::AppError;
 
 use super::dto::{
-    AccountExportDto, CommunityListQuery, CommunityPromptDto, CommunityPromptPageDto,
-    CommunitySessionStatusDto, CopyCommunityPromptInput, ForgotPasswordInput, LoginInput,
-    PublishCommunityPromptInput, RegisterInput, ReportCommunityPromptInput, ReportCreatedDto,
-    ResetPasswordInput, SessionDto, UpdateCommunityPromptInput, UserDto, VerifyEmailInput,
+    AccountExportDto, CommunityCollection, CommunityCollectionPageDto, CommunityCollectionQuery,
+    CommunityListQuery, CommunityMark, CommunityMarksDto, CommunityPromptDto,
+    CommunityPromptPageDto, CommunitySessionStatusDto, CopyCommunityPromptInput,
+    ForgotPasswordInput, LoginInput, PublishCommunityPromptInput, RegisterInput,
+    ReportCommunityPromptInput, ReportCreatedDto, ResetPasswordInput, SessionDto,
+    SetCommunityMarkInput, UpdateCommunityPromptInput, UserDto, VerifyEmailInput,
 };
 use super::http::{encode_query_component, ApiClient, HttpTransport, ReqwestTransport};
 use super::tokens::TokenStore;
@@ -25,9 +27,10 @@ use super::validation::{
     MAX_QUERY_CHARS, MAX_TAG_LEN,
 };
 use super::wire::{
-    CommunityPromptPageResponse, CommunityPromptResponse, CopyRequest, ForgotPasswordRequest,
-    PatchRequest, PublishRequest, RegisterRequest, ReportCreatedResponse, ReportRequest,
-    ResetPasswordRequest, SessionResponse, UserResponse, VerifyEmailRequest,
+    CommunityCollectionPageResponse, CommunityMarksResponse, CommunityPromptPageResponse,
+    CommunityPromptResponse, CopyRequest, ForgotPasswordRequest, PatchRequest, PublishRequest,
+    RegisterRequest, ReportCreatedResponse, ReportRequest, ResetPasswordRequest, SessionResponse,
+    UserResponse, VerifyEmailRequest,
 };
 use crate::domain::sync::SyncEntityType;
 
@@ -279,12 +282,12 @@ impl CommunityService {
         let sort = match query.sort.as_deref() {
             None => "recent".to_string(),
             Some(value) => {
-                if matches!(value, "recent" | "popular" | "relevance") {
+                if matches!(value, "recent" | "popular" | "stars" | "relevance") {
                     value.to_string()
                 } else {
                     return Err(AppError::validation(
                         "validation.invalid",
-                        "sort debe ser recent, popular o relevance",
+                        "sort debe ser recent, popular, stars o relevance",
                         Some("sort".to_string()),
                     ));
                 }
@@ -329,7 +332,7 @@ impl CommunityService {
 
         let page: CommunityPromptPageResponse = self
             .client
-            .get_public_json(&path, "community.not_found")
+            .get_optional_json(&path, "community.not_found")
             .await?;
         Ok(CommunityPromptPageDto::from(page))
     }
@@ -343,7 +346,7 @@ impl CommunityService {
         let path = format!("/v1/community/prompts/{}", encode_query_component(id));
         let prompt: CommunityPromptResponse = self
             .client
-            .get_public_json(&path, "community.not_found")
+            .get_optional_json(&path, "community.not_found")
             .await?;
         Ok(CommunityPromptDto::from(prompt))
     }
@@ -457,6 +460,53 @@ impl CommunityService {
                 "community.not_found",
             )
             .await
+    }
+
+    /// Pone o quita un guardado o una estrella (idempotente).
+    ///
+    /// # Errors
+    /// [`AppError`] `community.not_found`, `auth.unauthorized`,
+    /// `auth.email_not_verified` (estrella) o de red.
+    pub async fn set_mark(
+        &self,
+        input: SetCommunityMarkInput,
+    ) -> Result<CommunityMarksDto, AppError> {
+        ensure_community_prompt_id(&input.id)?;
+        let segment = match input.mark {
+            CommunityMark::Save => "save",
+            CommunityMark::Star => "star",
+        };
+        let path = format!("/v1/community/prompts/{}/{segment}", input.id);
+        let marks: CommunityMarksResponse = self
+            .client
+            .toggle_authed_json(&path, input.active, "community.not_found")
+            .await?;
+        Ok(CommunityMarksDto::from(marks))
+    }
+
+    /// Lista las publicaciones, los guardados o las estrellas de la cuenta.
+    ///
+    /// # Errors
+    /// [`AppError`] `auth.unauthorized`, `validation.invalid` o de red.
+    pub async fn list_collection(
+        &self,
+        query: CommunityCollectionQuery,
+    ) -> Result<CommunityCollectionPageDto, AppError> {
+        let segment = match query.collection {
+            CommunityCollection::Published => "published",
+            CommunityCollection::Saved => "saved",
+            CommunityCollection::Starred => "starred",
+        };
+        let mut path = format!("/v1/me/community/{segment}");
+        if let Some(cursor) = query.cursor.filter(|value| !value.is_empty()) {
+            path.push_str("?cursor=");
+            path.push_str(&encode_query_component(&cursor));
+        }
+        let page: CommunityCollectionPageResponse = self
+            .client
+            .get_authed_json(&path, "community.not_found")
+            .await?;
+        Ok(CommunityCollectionPageDto::from(page))
     }
 
     /// Reporta un prompt comunitario (requiere email verificado).

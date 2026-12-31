@@ -1,6 +1,6 @@
 # Política de Privacidad — PromptVault
 
-Versión: **v2 (borrador)** · Última actualización: 2026-12-19
+Versión: **v2 (borrador)** · Última actualización: 2026-12-31
 
 > **Nota de vigencia.** El **Modo Comunidad** descrito en la sección 2 todavía
 > no está disponible: PromptVault v0.2.0 funciona únicamente en **modo local**.
@@ -45,15 +45,18 @@ explícito).
 
 ### 2. Modo Comunidad (opcional, próximamente en v0.3.0)
 
-El Modo Comunidad solo se activa cuando el usuario crea una cuenta o inicia
-sesión de forma explícita. Si nunca lo activa, no se envía ningún dato de la
-sección 1 a PromptVault.
+El Modo Comunidad solo se conecta cuando el usuario lo acepta de forma
+explícita. Explorar el catálogo no exige cuenta; publicar, guardar y dar
+estrellas, sí. Si nunca lo activa, no se envía ningún dato de la sección 1 a
+PromptVault.
 
 1. **Datos tratados**: correo electrónico, hash de contraseña (Argon2id; la
    contraseña en claro nunca se almacena), identificador de cuenta, prompts,
    categorías, etiquetas y versiones que el usuario decida sincronizar, y los
    prompts que decida publicar en el catálogo comunitario (título, cuerpo,
-   etiquetas, licencia y autor visible).
+   etiquetas, licencia y autor visible). También qué prompts de otras personas
+   guarda o marca con estrella: esas listas son privadas y de las estrellas
+   solo se hace público el total.
 2. **Finalidad**: prestar el servicio de cuenta, sincronización entre
    dispositivos y catálogo comunitario con moderación. No hay publicidad,
    perfilado ni venta de datos.
@@ -82,7 +85,7 @@ sección 1 a PromptVault.
 
 ## English
 
-Version: **v2 (draft)** · Last updated: 2026-12-19
+Version: **v2 (draft)** · Last updated: 2026-12-31
 
 > **Validity note.** The **Community Mode** described in section 2 is not
 > available yet: PromptVault v0.2.0 runs in **local mode only**. This v2 policy
@@ -121,15 +124,16 @@ Community Mode (optional, only after explicit consent).
 
 ### 2. Community Mode (optional, coming in v0.3.0)
 
-Community Mode is only enabled when the user explicitly creates an account or
-signs in. If the user never enables it, no data from section 1 is sent to
-PromptVault.
+Community Mode only connects after the user explicitly accepts it. Browsing the
+catalog needs no account; publishing, saving, and starring do. If the user
+never enables it, no data from section 1 is sent to PromptVault.
 
 1. **Data processed**: email address, password hash (Argon2id; plaintext
    passwords are never stored), account identifier, prompts, categories, tags,
    and versions the user chooses to sync, and prompts the user chooses to
    publish to the community catalog (title, body, tags, license, and visible
-   author).
+   author). Also which prompts by other people the user saves or stars: those
+   lists are private, and only the total number of stars is public.
 2. **Purpose**: providing the account, cross-device sync, and moderated
    community catalog. No advertising, profiling, or data selling.
 3. **Session tokens**: access and refresh tokens are stored in the operating
